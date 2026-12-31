@@ -49,6 +49,80 @@
 
 ---
 
+### 📌 Key Takeaway & Recommended `v1.0.0` Strategy
+
+Lock down `v1.0.0` around **four low-maintenance pillars**: make package and distro resolution **self-healing** so minor upstream OS/package renames don't require `nanolayer` code changes; add a **zero-token `endoflife.date` workflow** plus grouped Dependabot PRs to automate LTS bumps; scope **Trivy/`pip-audit` strictly to shipped Python dependencies at `CRITICAL` (`--ignore-unfixed`)** so OS base-image noise never blocks you; and bundle **portable Agent Skills** so authoring Dev Container Features stays fast and cheap.
+
+---
+
+### 🛠️ Pillar 1: Drift-Proof Installers & Feature-Authoring Ergonomics
+
+As you finish testing your Dev Container Features, feed those lessons into `nanolayer` where a tiny feature in Python eliminates dozens of lines of fragile shell scripting across every feature repo:
+
+| Area | Recommended `v1.0.0` Change | Decision Rule & Multi-Year Benefit |
+|---|---|---|
+| **Fallback Package Candidates** | Support `\|` fallback syntax inside package tokens (for example `netcat-openbsd\|netcat` or `gpg\|gnupg2`), resolving the first installable candidate per manager. | **If a distro renames a package between LTS releases**, feature authors declare both names once instead of writing `apt-cache` shell conditionals or patching `nanolayer`. |
+| **Unknown Distro Fallback** | In `LinuxInformationDesk` and package installers, keep `/etc/os-release` as primary, and fall back to probing `PATH` (`apt-get`, `apk`, `dnf`, `pacman`, `zypper`) when a new derivative `ID` is unrecognized. | **If a new Linux derivative launches in 2028** without a standard `ID_LIKE`, `nanolayer` keeps working instead of crashing with an `AssertionError`. |
+| **Built-In Mirror Retries** | Pass native retry flags by default (`-o Acquire::Retries=3` on `apt`/`apt-get`, `--setopt=retries=3` on `dnf`/`microdnf`) and `apk` network retry flags where supported. | Eliminates the #1 cause of flaky feature builds (transient distro mirror `502`/`503` resets) with zero extra CLI flags. |
+| **Fork-Agnostic Repo Identity** | Replace hardcoded `mamanakis/nanolayer` references in `nanolayer\utils\version.py` with a `NANOLAYER_REPO` env override and a single constant. | Allows your upstream PRs—or any future maintainer's fork—to adopt the repo cleanly without hunting down hardcoded URLs. |
+
+---
+
+### 🤖 Pillar 2: Zero-Token Anti-Bit-Rot & Automated LTS Upgrades
+
+You do not need LLM tokens to keep OS images and Python versions current. The public `https://endoflife.date/api/v1/` JSON API is free, unauthenticated, and callable with Python's standard `urllib`:
+
+| Automation Mechanism | How to Implement It | Admin Overhead |
+|---|---|---|
+| **Single Target Manifest (`ci-targets.json`)** | Store the tested Python versions (`3.12`–`3.14`), `manylinux` build image, and distro smoke/integration tags (`ubuntu:24.04`, `debian:bookworm-slim`, `alpine:3.21`, etc.) in one JSON file read by `tests\` and workflows. | **Near zero** — future LTS bumps touch **1 data file** instead of 6 workflow and test files. |
+| **Quarterly `endoflife.date` Watchdog** | Add a scheduled workflow (`cron` once a month or quarter) running a ~70-line stdlib Python script `scripts\check_eol.py` against `endoflife.date`. **If any target is `< 90 days` from EOL or a newer LTS exists**, auto-update `ci-targets.json` and open a PR (reusing the `pinact.yaml` PR pattern) so CI tests the new LTS automatically; if the PR fails CI, open/update a single tracking issue. | **Zero tokens** — healthy LTS transitions become a 1-click green PR merge once a year. |
+| **Grouped Dependabot Config** | Update `.github\dependabot.yml` with `groups` so all `dev` tools (`ruff`, `mypy`, `pytest`, `black`) arrive in **1 combined monthly PR**, separate from runtime `dependencies` (`pydantic`, `typer`, `natsort`). | Cuts monthly PR volume from **~10 PRs down to 1–2 PRs**. |
+
+---
+
+### 🛡️ Pillar 3: Landmine-Free Security & Release Trust
+
+Your instinct on Trivy is spot on: scanning full Linux container images (`ubuntu`, `manylinux`, `archlinux`) is a maintenance trap because upstream base images always carry unfixed low/medium CVEs that `nanolayer` does not even ship in its wheel or source code.
+
+| Security Layer | Exact Threshold / Configuration | Why It Won't Become a Landmine |
+|---|---|---|
+| **Filesystem / Dependency Scan (`trivy fs`)** | Run `aquasecurity/trivy-action` in `fs` mode against `pyproject.toml` / built wheel: **fail CI (`exit-code: 1`) ONLY on `--severity CRITICAL --ignore-unfixed`**, and run a second non-blocking step (`exit-code: 0`) writing `HIGH` findings to `$GITHUB_STEP_SUMMARY`. | Alerts you **only** when a shipped Python dependency has a critical CVE *with an actual fix version available* to upgrade to. |
+| **Release `SHA256SUMS` & Provenance** | In `.github\workflows\release-binaries.yaml`, generate `SHA256SUMS` for all 4 `.tgz` archives and add `actions/attest-build-provenance` before `softprops/action-gh-release`. | Gives `v1.0.0` cryptographic verification for Dockerfile `sha256sum -c` users with zero ongoing maintenance. |
+
+---
+
+### 🧠 Pillar 4: Milestone 5 — Agent Skills & Upstream Handoff Pack
+
+Adding portable Agent Skills is one of the highest-leverage things you can include for `v1.0.0`, both for your own low-token future use and for upstream reviewers:
+
+| Deliverable | What to Include | Value for Handoff & Upstream PRs |
+|---|---|---|
+| **`.agents\skills\nanolayer-usage\SKILL.md`** | Concise decision tables for choosing `gh-release` vs distro installers, `amd64`/`arm64` bootstrap snippets, `--asset-regex` / `--release-tag-regex` recipes, and `pkgA\|pkgB` cross-distro patterns. | Any AI coding agent (Claude, Codex, Gemini, Cursor) can author reliable Dev Container Features immediately without reading `nanolayer` internals. |
+| **`.agents\skills\nanolayer-maintenance\SKILL.md`** | How the 4-tier pytest suite works, how `ci-targets.json` and `build_binary.sh` operate, and how to add a new OS release or installer safely. | Lets a new maintainer (or future you) make targeted updates in one prompt without burning context tokens exploring 80 files. |
+| **`MAINTAINING.md` + `CHANGELOG.md`** | A 1-page "How This Repo Runs Itself" guide documenting `pinact`, grouped Dependabot, `endoflife.date` PRs, and the `v*` tag release pipeline. | Makes your upstream PR pitch compelling: *"Here is a fully modernized, native-ARM64, self-maintaining v1.0.0 ready to adopt."* |
+
+---
+
+### ⚠️ Common Pitfalls to Watch Out For Before Tagging `v1.0.0`
+
+| Pitfall | How to Avoid It |
+|---|---|
+| **Overly tight upper version bounds in `pyproject.toml`** | Keep `[project.dependencies]` upper bounds at major-version boundaries (`<3.0.0`, `<1.0.0`), **not** minor versions; tight bounds break `pip` users when `pydantic` or `typer` ships backward-compatible minor releases, whereas `[project.optional-dependencies]` / `[dependency-groups]` only affect CI. |
+| **Scheduled workflows failing noisily on forks** | Guard scheduled jobs (`pinact.yaml` and any new `lifecycle-watch.yaml`) with `if: github.event_name != 'schedule' \|\| vars.ENABLE_SCHEDULED_MAINTENANCE != 'false'` and graceful handling when `PINACT_TOKEN` is unset, so fork owners don't get monthly failure emails. |
+| **Breaking CLI flag compatibility right after `v1.0.0`** | Freeze CLI option names (`--clean-ppas`, `--preserve-apt-list`, `--prerelease`, etc.) before tagging `v1.0.0` so existing `devcontainers-extra` features work as a drop-in binary swap. |
+
+---
+
+### 🗺️ Suggested Sequence to Reach `v1.0.0`
+
+| Milestone | Scope | Effort |
+|---|---|---|
+| **Milestone 5: Feature Lessons & Drift-Proofing** | Apply findings from your feature builds (e.g., `pkgA\|pkgB` fallback, mirror retries, PATH-based distro fallback, `NANOLAYER_REPO`), plus `.agents\skills\` files. | Small–Medium |
+| **Milestone 6: Self-Maintenance & `SHA256SUMS`** | Add grouped `dependabot.yml`, non-noisy `trivy fs` (`CRITICAL` + `--ignore-unfixed`), `SHA256SUMS` in `release-binaries.yaml`, and the zero-token `endoflife.date` check. | Small |
+| **`v1.0.0` Cut & Upstream Handoff** | Add `MAINTAINING.md` + `CHANGELOG.md`, tag `v1.0.0`, verify the 4 release tarballs + checksums, and open upstream PRs / handoff notes. | Minimal |
+
+---
+
 ### Local / Devcontainer Commands Reference (Online Linux Environment)
 
 ### Stage 0: Fast Local/Devcontainer Setup & Static Gates (Seconds, No Docker)
