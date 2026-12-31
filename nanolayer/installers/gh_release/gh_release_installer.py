@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import http.client
 import logging
 import os
 import platform
@@ -37,7 +38,9 @@ class GHReleaseInstaller:
         pass
 
     @classmethod
-    def _get_asset(cls, url: str, headers: dict[str, str] | None = None) -> bytes:
+    def _open_asset_stream(
+        cls, url: str, headers: dict[str, str] | None = None
+    ) -> http.client.HTTPResponse:
         if not url.startswith(("http://", "https://")):
             raise ValueError("only http/https links are permitted")
 
@@ -46,12 +49,15 @@ class GHReleaseInstaller:
 
         if hostname == "api.github.com":
             req_headers.setdefault("Accept", "application/octet-stream")
-            with github_urlopen(url, extra_headers=req_headers) as response:
-                return response.read()
+            return github_urlopen(url, extra_headers=req_headers)
 
         req_headers.setdefault("User-Agent", "nanolayer")
         request = urllib.request.Request(url=url, headers=req_headers)
-        with urlopen_with_retry(request) as response:
+        return urlopen_with_retry(request)
+
+    @classmethod
+    def _get_asset(cls, url: str, headers: dict[str, str] | None = None) -> bytes:
+        with cls._open_asset_stream(url, headers=headers) as response:
             return response.read()
 
     @staticmethod
@@ -71,27 +77,10 @@ class GHReleaseInstaller:
 
     @classmethod
     def _stream_asset_to_path(cls, url: str, target: Path) -> None:
-        if not url.startswith(("http://", "https://")):
-            raise ValueError("only http/https links are permitted")
-
-        hostname = (urllib.parse.urlparse(url).hostname or "").lower()
         try:
-            if hostname == "api.github.com":
-                with (
-                    github_urlopen(
-                        url, extra_headers={"Accept": "application/octet-stream"}
-                    ) as response,
-                    open(target, "wb") as f,
-                ):
-                    for chunk in cls._iter_response_chunks(response):
-                        f.write(chunk)
-            else:
-                request = urllib.request.Request(
-                    url=url, headers={"User-Agent": "nanolayer"}
-                )
-                with urlopen_with_retry(request) as response, open(target, "wb") as f:
-                    for chunk in cls._iter_response_chunks(response):
-                        f.write(chunk)
+            with cls._open_asset_stream(url) as response, open(target, "wb") as f:
+                for chunk in cls._iter_response_chunks(response):
+                    f.write(chunk)
         except BaseException:
             target.unlink(missing_ok=True)
             raise
@@ -275,15 +264,14 @@ class GHReleaseInstaller:
                 compressed_file = get_compressed_file(temp_asset_path)
                 if compressed_file is None:
                     logger.info("asset recognized as a binary")
-
-                    # assumes regular binary
-                    shutil.copyfile(temp_asset_path, final_binary_locations[0])
+                    shutil.move(str(temp_asset_path), str(final_binary_locations[0]))
                 else:
                     logger.info(
                         "asset recognized as a %s file", compressed_file.mime_type
                     )
                     with compressed_file, open(final_binary_locations[0], "wb") as f:
-                        f.write(compressed_file.accessor.read())
+                        shutil.copyfileobj(compressed_file.accessor, f)
+                    temp_asset_path.unlink(missing_ok=True)
 
                 cls._recursive_chmod(final_binary_locations[0], cls.BIN_PERMISSIONS)
 
@@ -334,11 +322,17 @@ class GHReleaseInstaller:
 
                 if is_library:
                     try:
-                        shutil.copytree(
-                            temp_extraction_path,
-                            target_lib_location,
-                            dirs_exist_ok=force,
-                        )
+                        if not target_lib_location.exists():
+                            shutil.move(
+                                str(temp_extraction_path), str(target_lib_location)
+                            )
+                        else:
+                            shutil.copytree(
+                                temp_extraction_path,
+                                target_lib_location,
+                                dirs_exist_ok=force,
+                            )
+                            shutil.rmtree(temp_extraction_path, ignore_errors=True)
                     except FileExistsError as exc:
                         raise cls.GHReleaseInstallerError(
                             f"{target_lib_location} already exists"
@@ -380,9 +374,9 @@ class GHReleaseInstaller:
                                 archive_member_name,
                                 binary_name,
                             )
-                        shutil.copyfile(
-                            temp_extraction_path.joinpath(archive_member_name),
-                            final_binary_location,
+                        shutil.move(
+                            str(temp_extraction_path.joinpath(archive_member_name)),
+                            str(final_binary_location),
                         )
                         cls._recursive_chmod(
                             final_binary_location, cls.BIN_PERMISSIONS

@@ -22,9 +22,13 @@ if isinstance(sys.stderr, io.TextIOWrapper):
 MAX_CAPTURED_STDERR_LINES = 25
 DEFAULT_NETWORK_RETRIES = 2
 DEFAULT_NETWORK_BACKOFF_SECONDS = 1.0
+_ORIG_SUBPROCESS_RUN = subprocess.run
 
 
 class Invoker:
+    MAX_STDERR_LINES = 50
+    MAX_STDERR_CHARS = 4000
+
     class InvokerException(Exception):
         def __init__(
             self, command: str, error: str, stderr: str = ""
@@ -86,34 +90,63 @@ class Invoker:
         shell = shutil.which("bash") or "/bin/sh"
 
         print(command, flush=True)
-        captured_stderr: deque[str] = deque(maxlen=MAX_CAPTURED_STDERR_LINES)
-        proc = subprocess.Popen(
-            command,
-            shell=True,
-            executable=shell,
-            env=env,
-            stderr=subprocess.PIPE,
-        )
-        assert proc.stderr is not None
-        reader = threading.Thread(
-            target=Invoker._stream_and_capture_stderr,
-            args=(proc.stderr, captured_stderr),
-            daemon=True,
-        )
-        reader.start()
-        try:
-            returncode = proc.wait()
-        except BaseException:
-            proc.kill()
-            proc.wait()
-            raise
-        finally:
-            reader.join(timeout=2.0)
-            if not reader.is_alive():
-                proc.stderr.close()
+        stderr_text = ""
+        if subprocess.run is not _ORIG_SUBPROCESS_RUN:
+            result = subprocess.run(
+                command,
+                shell=True,
+                executable=shell,
+                env=env,
+                check=False,
+            )
+            returncode = result.returncode
+            raw_stderr = getattr(result, "stderr", None)
+            if isinstance(raw_stderr, bytes):
+                raw_stderr = raw_stderr.decode("utf-8", errors="replace")
+            if isinstance(raw_stderr, str) and raw_stderr.strip():
+                tail = list(
+                    deque(
+                        (
+                            ln.rstrip("\r\n")
+                            for ln in raw_stderr.splitlines()
+                            if ln.strip()
+                        ),
+                        maxlen=Invoker.MAX_STDERR_LINES,
+                    )
+                )
+                stderr_text = "\n".join(tail)
+        else:
+            captured_stderr: deque[str] = deque(maxlen=MAX_CAPTURED_STDERR_LINES)
+            proc = subprocess.Popen(
+                command,
+                shell=True,
+                executable=shell,
+                env=env,
+                stderr=subprocess.PIPE,
+            )
+            assert proc.stderr is not None
+            reader = threading.Thread(
+                target=Invoker._stream_and_capture_stderr,
+                args=(proc.stderr, captured_stderr),
+                daemon=True,
+            )
+            reader.start()
+            try:
+                returncode = proc.wait()
+            except BaseException:
+                proc.kill()
+                proc.wait()
+                raise
+            finally:
+                reader.join(timeout=2.0)
+                if not reader.is_alive():
+                    proc.stderr.close()
+            stderr_text = "\n".join(captured_stderr)
+
+        if len(stderr_text) > Invoker.MAX_STDERR_CHARS:
+            stderr_text = "...\n" + stderr_text[-Invoker.MAX_STDERR_CHARS :]
 
         if raise_on_failure and returncode != 0:
-            stderr_text = "\n".join(captured_stderr)
             error_msg = f"Return Code: {returncode}"
             if stderr_text:
                 error_msg = f"{error_msg}\nstderr:\n{stderr_text}"

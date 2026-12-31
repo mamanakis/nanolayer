@@ -93,21 +93,29 @@ distro preferences; `--no-filter-assets-by-misc` disables sidecar and package
 exclusions (it does not add support for installing packages). Use these switches
 only if you have independently verified the selected asset.
 
-Bare `arm` is not treated as ARM64. Explicit GNU/glibc names are rejected on
-known musl targets, including Alpine. On glibc, a musl label alone does not prove
-a dynamic musl dependency, so such builds remain eligible but rank behind
-matching glibc or ABI-neutral names. Unmarked Linux payloads and portable scripts
-remain eligible when no marker rules them out; absence of a marker is not proof
-of compatibility or static linking. Selection uses filenames, not an ELF or
-archive-content compatibility check.
+Compact `<os><arch>` tokens (such as `linuxamd64` and `linuxarm64`) and
+`manylinux`/`musllinux` wheel-style platform markers are recognized. Bare `arm`
+is not treated as ARM64. Bare `x86` is treated as 32-bit `i386` when an explicit
+64-bit `x86_64`/`amd64`/`x64` asset exists in the release (or when marked 32-bit),
+and as `x86_64` only when no explicit 64-bit x86 sibling asset is published.
+Explicit GNU/glibc names (including `manylinux`) are rejected on known musl
+targets, including Alpine. On glibc, a musl label alone does not prove a dynamic
+musl dependency, so such builds remain eligible but rank behind matching glibc or
+ABI-neutral names. Unmarked Linux payloads and portable scripts remain eligible
+when no marker rules them out; absence of a marker is not proof of compatibility
+or static linking. Selection uses filenames, not an ELF or archive-content
+compatibility check.
 
-On format-only ties for the same target stem, `.tar.gz`/`.tgz` is preferred,
-followed by `.zip`, `.tar.xz`/`.txz`, `.tar.bz2`/`.tbz2`, and `.tar.zst`/`.tzst`. Variants (for
-example baseline, profiling, or FIPS) are not ranked. If multiple variants
-survive, use `--asset-regex` to name the intended asset. Multiple executable names in one command must come
-from a single archive; nanolayer checks the archive for those members. If
-filenames indicate separate components, install them in separate commands, or
-use `--asset-regex` to point to a verified shared archive if one exists.
+When surviving candidates differ only by a `static` marker (for example
+`tool_linux_amd64_static` vs. `tool_linux_amd64`), the `static` build is
+preferred. On format-only ties for the same target stem, `.tar.gz`/`.tgz` is
+preferred, followed by `.zip`, `.tar.xz`/`.txz`, `.tar.bz2`/`.tbz2`, and
+`.tar.zst`/`.tzst`. Other variants (for example baseline, profiling, or FIPS)
+are not ranked; if multiple variants survive, use `--asset-regex` to name the
+intended asset. Multiple executable names in one command must come from a single
+archive; nanolayer checks the archive for those members. If filenames indicate
+separate components, install them in separate commands, or use `--asset-regex`
+to point to a verified shared archive if one exists.
 
 ### 2. Debian / Ubuntu Packages (`apt-get`, `apt`, `aptitude`)
 
@@ -250,3 +258,20 @@ python3 -m pytest -m binary -v tests/test_binary_smoke.py
 # Check tracked OS/Python targets in ci-targets.json against endoflife.date
 python3 scripts/check_eol.py
 ```
+
+## Rehosting & Upstream Lineage
+
+To rehost this repository under your own GitHub namespace while preserving the `nanolayer` binary name (for Dockerfile and Dev Container Feature compatibility) and recording upstream provenance, run `scripts/relocate_repo.py`:
+
+```shell
+# Preview all repository and lineage updates without modifying files
+python3 scripts/relocate_repo.py --dry-run newguy/nlayer
+
+# Apply the relocation across version metadata, package URLs, and docs
+python3 scripts/relocate_repo.py newguy/nlayer
+```
+
+<!-- nanolayer:lineage:start -->
+- **Current repository**: [mamanakis/nanolayer](https://github.com/mamanakis/nanolayer)
+- **Upstream lineage**: [devcontainers-extra/nanolayer](https://github.com/devcontainers-extra/nanolayer) -> [mamanakis/nanolayer](https://github.com/mamanakis/nanolayer)
+<!-- nanolayer:lineage:end -->

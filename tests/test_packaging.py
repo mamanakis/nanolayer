@@ -10,7 +10,10 @@ from pathlib import Path
 import pytest
 
 pytest.importorskip("packaging")
-if importlib.util.find_spec("build.__main__") is None:
+if (
+    importlib.util.find_spec("build") is None
+    or importlib.util.find_spec("build.__main__") is None
+):
     pytest.skip(
         "The 'build' package is required for packaging tests",
         allow_module_level=True,

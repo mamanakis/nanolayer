@@ -25,11 +25,11 @@ from nanolayer.utils.http import DEFAULT_HTTP_TIMEOUT, urlopen_with_retry
 
 class _DummyResponse:
     def __init__(self, body: bytes) -> None:
-        self._body = body
+        self._stream = io.BytesIO(body)
         self.closed = False
 
-    def read(self) -> bytes:
-        return self._body
+    def read(self, size: int | None = -1) -> bytes:
+        return self._stream.read(size)
 
     def close(self) -> None:
         self.closed = True
@@ -527,3 +527,159 @@ def test_oci_registry_extract_layer_fallback_without_tar_filter(
     sym_member.type = tarfile.SYMTYPE
     sym_member.linkname = "../../outside"
     _assert_rejected(sym_member, "Unsafe tar symlink target")
+
+
+def test_urlopen_with_retry_handles_rate_limit_403_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    attempts = 0
+    sleeps: list[float] = []
+
+    def _rate_limited_403(req: Any, timeout: float | None = None) -> _DummyResponse:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise _make_http_error(
+                "https://api.github.com/repos/x/y",
+                403,
+                {"X-RateLimit-Remaining": "0", "Retry-After": "0.25"},
+            )
+        return _DummyResponse(b"ok-after-403")
+
+    monkeypatch.setattr(urllib.request, "urlopen", _rate_limited_403)
+    monkeypatch.setattr(http_mod.time, "sleep", sleeps.append)
+
+    with urlopen_with_retry("https://api.github.com/repos/x/y", max_retries=2) as resp:
+        assert resp.read() == b"ok-after-403"
+    assert attempts == 2
+    assert sleeps == [0.25]
+
+    perm_attempts = 0
+
+    def _permission_403(req: Any, timeout: float | None = None) -> _DummyResponse:
+        nonlocal perm_attempts
+        perm_attempts += 1
+        raise _make_http_error(
+            "https://api.github.com/repos/x/private",
+            403,
+            {"X-RateLimit-Remaining": "59"},
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", _permission_403)
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        urlopen_with_retry("https://api.github.com/repos/x/private", max_retries=2)
+    assert exc_info.value.code == 403
+    exc_info.value.close()
+    assert perm_attempts == 1
+
+
+def test_invoker_preserves_stderr_in_exception(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import subprocess
+
+    from nanolayer.utils.invoker import Invoker
+
+    monkeypatch.setattr(Invoker, "check_root_privileges", staticmethod(lambda: None))
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(
+            args[0],
+            100,
+            stdout="",
+            stderr="E: Unable to locate package neofetch\n",
+        ),
+    )
+
+    with pytest.raises(Invoker.InvokerException) as exc_info:
+        Invoker.invoke("apt-get install -y neofetch")
+
+    assert "Return Code: 100" in str(exc_info.value)
+    assert "E: Unable to locate package neofetch" in str(exc_info.value)
+    assert exc_info.value.stderr == "E: Unable to locate package neofetch"
+
+
+def test_gh_release_installer_unlinks_temp_archive_before_completing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    pytest.importorskip("pydantic")
+    import platform
+    import tempfile
+    from types import SimpleNamespace
+
+    from nanolayer.installers.gh_release.gh_release_installer import GHReleaseInstaller
+    from nanolayer.installers.gh_release.resolvers.asset_resolver import AssetResolver
+    from nanolayer.installers.gh_release.resolvers.release_resolver import (
+        ReleaseResolver,
+    )
+
+    archive_bytes = io.BytesIO()
+    with tarfile.open(fileobj=archive_bytes, mode="w:gz") as tf:
+        for rel_path, content in (
+            ("bin/mytool", b"#!/bin/sh\necho hi\n"),
+            ("share/extra.txt", b"library data\n"),
+        ):
+            info = tarfile.TarInfo(name=rel_path)
+            info.size = len(content)
+            info.mode = 0o755
+            tf.addfile(info, io.BytesIO(content))
+
+    monkeypatch.setattr(platform, "system", lambda: "Linux")
+    monkeypatch.setattr(
+        ReleaseResolver, "resolve", classmethod(lambda *a, **k: "v1.0.0")
+    )
+    monkeypatch.setattr(
+        AssetResolver,
+        "resolve",
+        classmethod(
+            lambda *a, **k: SimpleNamespace(
+                name="mytool-linux-amd64.tar.gz",
+                browser_download_url="https://example.com/mytool.tar.gz",
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        GHReleaseInstaller,
+        "_open_asset_stream",
+        classmethod(
+            lambda cls, url, headers=None: _DummyResponse(archive_bytes.getvalue())
+        ),
+    )
+
+    observed_temp_asset_during_chmod: list[bool] = []
+    orig_chmod = GHReleaseInstaller._recursive_chmod
+
+    def _spy_chmod(cls: Any, dir_location: str | Path, permissions: str) -> None:
+        observed_temp_asset_during_chmod.append(
+            any(p.name == "temp_asset" for p in tmp_path.rglob("temp_asset"))
+        )
+        orig_chmod(dir_location, permissions)
+
+    monkeypatch.setattr(
+        GHReleaseInstaller, "_recursive_chmod", classmethod(_spy_chmod)
+    )
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    monkeypatch.setenv("TEMP", str(tmp_path))
+    monkeypatch.setenv("TMP", str(tmp_path))
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+
+    bin_dir = tmp_path / "bin"
+    lib_dir = tmp_path / "lib"
+    symlink_created: list[tuple[Path, Path]] = []
+    monkeypatch.setattr(
+        "os.symlink", lambda src, dst: symlink_created.append((Path(src), Path(dst)))
+    )
+
+    GHReleaseInstaller.install(
+        repo="example/mytool",
+        binary_names=["mytool"],
+        bin_location=bin_dir,
+        lib_location=lib_dir,
+    )
+
+    assert observed_temp_asset_during_chmod == [False]
+    assert (lib_dir / "mytool" / "bin" / "mytool").is_file()
+    assert symlink_created == [
+        (lib_dir / "mytool" / "bin" / "mytool", bin_dir / "mytool")
+    ]

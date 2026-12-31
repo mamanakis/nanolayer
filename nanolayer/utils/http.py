@@ -42,13 +42,16 @@ def resolve_http_retries() -> int:
     return DEFAULT_MAX_RETRIES
 
 
-def _is_retryable_http_error(exc: urllib.error.HTTPError) -> bool:
-    if exc.code in RETRYABLE_STATUS_CODES:
+def _is_rate_limit_403(exc: urllib.error.HTTPError) -> bool:
+    if exc.code != 403 or exc.headers is None:
+        return False
+    if exc.headers.get("Retry-After") is not None:
         return True
-    if exc.code == 403 and exc.headers is not None:
-        # GitHub secondary rate limits return HTTP 403 with Retry-After.
-        return exc.headers.get("Retry-After") is not None
-    return False
+    return exc.headers.get("X-RateLimit-Remaining") == "0"
+
+
+def _is_retryable_http_error(exc: urllib.error.HTTPError) -> bool:
+    return exc.code in RETRYABLE_STATUS_CODES or _is_rate_limit_403(exc)
 
 
 def _retry_delay(
@@ -71,6 +74,16 @@ def _retry_delay(
                     delta = (dt - datetime.now(timezone.utc)).total_seconds()
                     return min(max(delta, 0.0), MAX_RETRY_AFTER_SECONDS)
                 except (TypeError, ValueError, OverflowError):
+                    pass
+        if exc.headers.get("X-RateLimit-Remaining") == "0":
+            reset_raw = exc.headers.get("X-RateLimit-Reset")
+            if reset_raw is not None:
+                try:
+                    parsed_reset = float(reset_raw)
+                    if math.isfinite(parsed_reset):
+                        wait = max(0.0, parsed_reset - time.time())
+                        return min(wait, MAX_RETRY_AFTER_SECONDS)
+                except ValueError:
                     pass
     return backoff_seconds * (2**attempt)
 

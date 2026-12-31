@@ -15,10 +15,10 @@ class _StaticResponse:
     status = 200
 
     def __init__(self, payload: bytes) -> None:
-        self._payload = payload
+        self._stream = io.BytesIO(payload)
 
-    def read(self) -> bytes:
-        return self._payload
+    def read(self, size: int | None = -1) -> bytes:
+        return self._stream.read(size)
 
     def close(self) -> None:
         pass

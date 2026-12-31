@@ -20,9 +20,9 @@ class AssetResolver:
     ARCH_REGEX_MAP = {
         LinuxInformationDesk.Architecture.ARMV5: r"armv5(?:te)?",
         LinuxInformationDesk.Architecture.ARMV6: r"armv6(?:hf|l)?",
-        LinuxInformationDesk.Architecture.ARMV7: r"armv7(?:hf|l)?",
+        LinuxInformationDesk.Architecture.ARMV7: r"armv7(?:hf|l)?|thumbv7(?:neon)?",
         LinuxInformationDesk.Architecture.ARMHF: r"armhf",
-        LinuxInformationDesk.Architecture.I386: r"i?386|x86[_-]32|x86(?![_-]64)",
+        LinuxInformationDesk.Architecture.I386: r"i?[345]86|x86[_-]32|x86(?![_-](?:32|64))",
         LinuxInformationDesk.Architecture.I686: r"i?686",
         LinuxInformationDesk.Architecture.ARM32: r"arm32|armel|armeb|armv8l",
         LinuxInformationDesk.Architecture.ARM64: r"arm[_-]?64|aarch[_-]?64",
@@ -30,22 +30,23 @@ class AssetResolver:
         LinuxInformationDesk.Architecture.PPC64: r"ppc|ppc(?:le)?[_-]?64(?:le)?|powerpc(?:64)?(?:le)?",
         LinuxInformationDesk.Architecture.RISCV64: r"riscv(?:64(?:gc)?)?",
         LinuxInformationDesk.Architecture.LOONGARCH64: r"loongarch64|loong64",
-        LinuxInformationDesk.Architecture.MIPS: r"mips(?:64)?(?:el)?",
-        LinuxInformationDesk.Architecture.SPARC: r"sparc(?:64)?",
-        LinuxInformationDesk.Architecture.x86_64: r"amd64|x64|x86[_-]64",
+        LinuxInformationDesk.Architecture.MIPS: r"mips(?:isa)?(?:32|64)?(?:r\d+)?(?:el)?",
+        LinuxInformationDesk.Architecture.SPARC: r"sparc(?:64|v9)?",
+        LinuxInformationDesk.Architecture.x86_64: r"amd64|x64|x86[_-]64h?",
     }
     GENERIC_ARM = r"arm(?![_-]64)|(?:gnu|musl)?eabi(?:hf)?"
-    GLIBC = r"gnu(?:eabi(?:hf)?|abi64|abin32)?|glibc(?:\d+)?"
-    MUSL = r"(?:lib)?musl(?:eabi(?:hf)?)?"
-    EXPLICIT_32BIT_X86 = r"i?386|i?686|x86[_-]32|32[-_]?bit"
-    BARE_X86 = r"x86(?![_-]64)"
-    COMPACT_PLATFORM_ARCH_REGEX = re.compile(
-        r"(?i)(?<![a-z0-9])"
-        r"(linux|darwin|macos|osx|windows|win|freebsd|netbsd|openbsd)"
-        r"(amd64|x86[_-]?64|x64|x86|arm[_-]?64|aarch[_-]?64|armv[567](?:hf|l)?|armhf|arm32|arm"
-        r"|i?386|i?686|ppc64(?:le)?|s390x?|riscv64|loongarch64|loong64"
+    GLIBC = r"gnu(?:eabi(?:hf)?|abi64|abin32)?|glibc(?:\d+)?|manylinux(?:\d+|_\d+_\d+)?"
+    MUSL = r"(?:lib)?musl(?:linux(?:_\d+_\d+)?|eabi(?:hf)?)?"
+    EXPLICIT_32BIT_X86 = r"i?[3456]86|x86[_-]32|32[-_]?bit|linux32"
+    BARE_X86 = r"x86(?![_-](?:32|64))"
+    COMPOUND_PLATFORM_ARCH_REGEX = re.compile(
+        r"(?<![a-z0-9])"
+        r"(linux|darwin|mac(?:os)?|osx|windows|win|freebsd|netbsd|openbsd|dragonfly|solaris|illumos)"
+        r"(amd64|x86[_-]?64|x64|x86|arm[_-]?64|aarch[_-]?64|armv[567](?:hf|l)?|armhf|armel|arm32|arm"
+        r"|i?[3456]86|386|ppc64(?:le)?|s390x?|riscv64(?:gc)?|loongarch64|loong64"
         r"|mips(?:64)?(?:el)?|sparc(?:64)?)"
-        r"(?![a-z0-9])"
+        r"(?![a-z0-9])",
+        re.I,
     )
     OPTIONAL_BUILD_FLAVORS = r"sqlite|cgo|nocgo"
     ARCHIVE_SUFFIX = re.compile(
@@ -72,6 +73,7 @@ class AssetResolver:
     VARIANT_SUFFIX = re.compile(
         r"(?i)[_.-](?:baseline|profile|profiling|fips|standard)(?=[_.-]|$)"
     )
+    STATIC_TOKEN = re.compile(r"(?i)(?:[_.-]static(?=[_.-]|$)|^static[_.-])")
 
     class PlatformType(Enum):
         WINDOWS = "WINDOWS"
@@ -95,9 +97,9 @@ class AssetResolver:
 
     PLATFORM_REGEX_MAP = {
         PlatformType.WINDOWS: r"windows|win(?:32|64)?|msi|msixbundle|exe",
-        PlatformType.LINUX: r"linux(?:32|64)?",
+        PlatformType.LINUX: r"(?:many|musl)?linux(?:32|64|1|2010|2014)?|manylinux_\d+_\d+|musllinux_\d+_\d+",
         PlatformType.ANDROID: r"android|androideabi",
-        PlatformType.OSX: r"mac[_-]?os|osx(?:32|64)?|darwin|dmg",
+        PlatformType.OSX: r"mac(?:[_-]?os)?|osx(?:32|64)?|darwin|dmg",
         PlatformType.IOS: r"ios",
         PlatformType.TVOS: r"tvos",
         PlatformType.MACCATALYST: r"maccatalyst",
@@ -105,7 +107,7 @@ class AssetResolver:
         PlatformType.SOLARIS: r"solaris|sunos",
         PlatformType.FREEBSD: r"freebsd",
         PlatformType.NETBSD: r"netbsd|openbsd|dragonfly",
-        PlatformType.WASI: r"wasi",
+        PlatformType.WASI: r"wasi(?:p\d+)?|wasm(?:32|64)?",
     }
 
     MISC_REGEX_MAP = {
@@ -149,6 +151,12 @@ class AssetResolver:
                 raise cls.NoReleaseError(
                     f"no release exists for repo:{repo} and tag: {tag}"
                 ) from e
+            if e.code in (403, 429):
+                e.close()
+                raise cls.AssetResolverError(
+                    f"GitHub API rate limit or access denied (HTTP {e.code}) "
+                    f"fetching release {tag!r} for {repo}; set GITHUB_TOKEN or GH_TOKEN"
+                ) from e
             raise
 
     @classmethod
@@ -169,12 +177,12 @@ class AssetResolver:
         ]
 
     @classmethod
-    def _normalize_name(cls, name: str) -> str:
-        return cls.COMPACT_PLATFORM_ARCH_REGEX.sub(r"\1_\2", name)
+    def _normalize_tokens(cls, name: str) -> str:
+        return cls.COMPOUND_PLATFORM_ARCH_REGEX.sub(r"\1-\2", name)
 
     @classmethod
     def _has_token(cls, pattern: str, name: str) -> bool:
-        normalized = cls._normalize_name(name)
+        normalized = cls._normalize_tokens(name)
         return (
             re.search(rf"(?<![a-z0-9])(?:{pattern})(?![a-z0-9])", normalized, re.I)
             is not None
@@ -371,13 +379,11 @@ class AssetResolver:
             ))
             if abi == "musl":
                 prefer(lambda name: cls._has_token(cls.MUSL + "|alpine", name))
-                prefer(lambda name: cls._has_token(r"static", name))
             elif abi == "glibc":
                 prefer(lambda name: cls._has_token(cls.GLIBC, name))
                 # A musl label does not prove a dynamic musl requirement (e.g.
                 # static builds). Keep it eligible, but prefer a neutral name.
                 prefer(lambda name: not cls._has_token(cls.MUSL + "|alpine", name))
-                prefer(lambda name: not cls._has_token(r"static", name))
             for distro_hint in (distro, distro_like):
                 if distro_hint is not None:
                     hint = distro_hint.value
@@ -386,6 +392,16 @@ class AssetResolver:
                         return cls._has_token(expected, name)
 
                     prefer(_matches_distro)
+
+        if len(assets) > 1:
+            stems_before_static = {
+                cls.ARCHIVE_SUFFIX.sub("", asset.name) for asset in assets
+            }
+            if (
+                len({cls.STATIC_TOKEN.sub("", stem) for stem in stems_before_static})
+                == 1
+            ):
+                prefer(lambda name: cls._has_token("static", name))
 
         if len(assets) > 1:
             prefer(lambda name: not cls._has_token(cls.OPTIONAL_BUILD_FLAVORS, name))

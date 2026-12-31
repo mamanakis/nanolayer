@@ -3,9 +3,10 @@ import os
 from importlib.metadata import version
 
 from nanolayer.utils.github import github_urlopen
-from nanolayer.utils.settings import DEFAULT_REPO, ENV_REPO, NanolayerSettings
 
-OWN_REPO = DEFAULT_REPO
+ENV_REPO = "NANOLAYER_REPO"
+OWN_REPO = "mamanakis/nanolayer"
+UPSTREAM_LINEAGE: tuple[str, ...] = ("devcontainers-extra/nanolayer",)
 OWN_PACKAGE = "nanolayer"
 
 
@@ -14,8 +15,10 @@ def resolve_own_repo() -> str:
     if env_repo:
         return env_repo
     try:
+        from nanolayer.utils.settings import DEFAULT_REPO, NanolayerSettings
+
         configured = NanolayerSettings().repo.strip()
-        if configured:
+        if configured and configured != DEFAULT_REPO:
             return configured
     except Exception:
         pass

@@ -295,3 +295,33 @@ def test_ci_targets_manifest_maintenance_guards_and_repo_override(
     assert version_mod.resolve_own_repo() == "devcontainers-extra/nanolayer"
     assert version_mod.resolve_own_release_version() == "v1.0.0"
     assert seen_repos == ["devcontainers-extra/nanolayer"]
+
+
+def test_own_repo_and_upstream_lineage_consistency() -> None:
+    assert "/" in version_mod.OWN_REPO
+    assert version_mod.OWN_REPO not in version_mod.UPSTREAM_LINEAGE
+    assert len(version_mod.UPSTREAM_LINEAGE) >= 1
+
+    with (REPO_ROOT / "pyproject.toml").open("rb") as f:
+        urls = tomllib.load(f)["project"]["urls"]
+
+    assert urls["Homepage"] == f"https://github.com/{version_mod.OWN_REPO}"
+    assert urls["Repository"] == f"https://github.com/{version_mod.OWN_REPO}"
+    assert urls["Issues"] == f"https://github.com/{version_mod.OWN_REPO}/issues"
+    assert (
+        urls["Upstream"]
+        == f"https://github.com/{version_mod.UPSTREAM_LINEAGE[-1]}"
+    )
+
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert f"https://github.com/{version_mod.OWN_REPO}/releases" in readme
+    for upstream_slug in version_mod.UPSTREAM_LINEAGE:
+        assert f"https://github.com/{upstream_slug}" in readme
+
+    issue_config = (REPO_ROOT / ".github" / "ISSUE_TEMPLATE" / "config.yml").read_text(
+        encoding="utf-8"
+    )
+    assert (
+        f"https://github.com/{version_mod.OWN_REPO}/security/advisories/new"
+        in issue_config
+    )
