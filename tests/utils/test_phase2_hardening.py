@@ -457,3 +457,73 @@ def test_http_env_overrides_and_oci_index_and_ghcr_token_fallback(
         "ghcr.io/org/feature:latest", layer_num=0, output_file=out_blob
     )
     assert out_blob.read_bytes() == blob_bytes
+
+
+def test_oci_registry_extract_layer_fallback_without_tar_filter(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    pytest.importorskip("pydantic")
+    import warnings
+
+    from nanolayer.utils.oci_registry import OCIRegistry
+
+    valid_tgz = tmp_path / "feature.tgz"
+    install_bytes = b"#!/bin/sh\necho ok\n"
+    with tarfile.open(valid_tgz, "w:gz") as tf:
+        root_info = tarfile.TarInfo(name="./")
+        root_info.type = tarfile.DIRTYPE
+        root_info.mode = 0o755
+        tf.addfile(root_info)
+
+        script_info = tarfile.TarInfo(name="./install.sh")
+        script_info.size = len(install_bytes)
+        script_info.mode = 0o4755
+        tf.addfile(script_info, io.BytesIO(install_bytes))
+
+    def _fake_download_layer(
+        oci_input: str, layer_num: int, output_file: str | Path
+    ) -> None:
+        del oci_input, layer_num
+        Path(output_file).write_bytes(valid_tgz.read_bytes())
+
+    monkeypatch.setattr(
+        OCIRegistry, "download_layer", staticmethod(_fake_download_layer)
+    )
+    monkeypatch.delattr(tarfile, "tar_filter", raising=False)
+
+    out_dir = tmp_path / "extracted"
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        OCIRegistry.download_and_extract_layer(
+            "ghcr.io/org/feature:1", out_dir, layer_num=0
+        )
+    assert (out_dir / "install.sh").read_bytes() == install_bytes
+
+    def _assert_rejected(info: tarfile.TarInfo, match: str) -> None:
+        bad_tgz = tmp_path / "bad.tgz"
+        with tarfile.open(bad_tgz, "w:gz") as tf:
+            tf.addfile(info, io.BytesIO(b"x") if info.isfile() else None)
+        dest = tmp_path / "bad_out"
+        dest.mkdir(exist_ok=True)
+        with (
+            tarfile.open(bad_tgz, "r:gz") as tf,
+            pytest.raises(ValueError, match=match),
+        ):
+            OCIRegistry._extract_tar_safely(tf, dest)
+
+    traversal = tarfile.TarInfo(name="../escape.txt")
+    traversal.size = 1
+    _assert_rejected(traversal, "Unsafe tar archive member path")
+
+    abs_member = tarfile.TarInfo(name="/etc/passwd")
+    abs_member.size = 1
+    _assert_rejected(abs_member, "Unsafe tar archive member path")
+
+    fifo_member = tarfile.TarInfo(name="dev/pipe")
+    fifo_member.type = tarfile.FIFOTYPE
+    _assert_rejected(fifo_member, "Unsupported special tar member")
+
+    sym_member = tarfile.TarInfo(name="sub/escape_link")
+    sym_member.type = tarfile.SYMTYPE
+    sym_member.linkname = "../../outside"
+    _assert_rejected(sym_member, "Unsafe tar symlink target")

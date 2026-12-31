@@ -10,7 +10,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Iterator
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from pydantic import BaseModel, PrivateAttr
@@ -318,7 +318,80 @@ class OCIRegistry:
                 oci_input=oci_input, layer_num=layer_num, output_file=layer_file
             )
             with tarfile.open(layer_file, "r") as tar:
-                tar.extractall(output_dir, filter="tar")
+                OCIRegistry._extract_tar_safely(tar, output_dir)
+
+    @staticmethod
+    def _validate_tar_member(member: tarfile.TarInfo, dest_root: Path) -> None:
+        posix_name = PurePosixPath(member.name)
+        if (
+            posix_name.is_absolute()
+            or Path(member.name).is_absolute()
+            or ".." in posix_name.parts
+            or ".." in Path(member.name).parts
+        ):
+            raise ValueError(f"Unsafe tar archive member path: {member.name!r}")
+
+        dest_path = dest_root / member.name
+        resolved_dest = dest_path.resolve()
+        if not resolved_dest.is_relative_to(dest_root):
+            raise ValueError(f"Unsafe tar archive member path: {member.name!r}")
+
+        if resolved_dest == dest_root:
+            if not member.isdir():
+                raise ValueError(
+                    f"Unsafe tar archive root member: {member.name!r}"
+                )
+            return
+
+        resolved_parent = dest_path.parent.resolve()
+        if not resolved_parent.is_relative_to(dest_root):
+            raise ValueError(f"Unsafe tar archive member path: {member.name!r}")
+
+        if member.isdev():
+            raise ValueError(f"Unsupported special tar member: {member.name!r}")
+
+        if member.islnk():
+            posix_link = PurePosixPath(member.linkname)
+            if (
+                posix_link.is_absolute()
+                or Path(member.linkname).is_absolute()
+                or ".." in posix_link.parts
+                or ".." in Path(member.linkname).parts
+            ):
+                raise ValueError(
+                    f"Unsafe tar hardlink target: {member.linkname!r}"
+                )
+            resolved_link = (dest_root / member.linkname).resolve()
+            if not resolved_link.is_relative_to(dest_root):
+                raise ValueError(
+                    f"Unsafe tar hardlink target: {member.linkname!r}"
+                )
+        elif member.issym():
+            posix_link = PurePosixPath(member.linkname)
+            if posix_link.is_absolute() or Path(member.linkname).is_absolute():
+                raise ValueError(
+                    f"Unsafe tar symlink target: {member.linkname!r}"
+                )
+            resolved_link = (resolved_parent / member.linkname).resolve()
+            if not resolved_link.is_relative_to(dest_root):
+                raise ValueError(
+                    f"Unsafe tar symlink target: {member.linkname!r}"
+                )
+
+    @staticmethod
+    def _extract_tar_safely(tar: tarfile.TarFile, output_dir: Path) -> None:
+        dest_root = output_dir.resolve()
+        members = tar.getmembers()
+        for member in members:
+            OCIRegistry._validate_tar_member(member, dest_root)
+        if hasattr(tarfile, "tar_filter"):
+            tar.extractall(output_dir, members=members, filter="tar")
+        else:
+            for member in members:
+                OCIRegistry._validate_tar_member(member, dest_root)
+                if member.isfile() or member.isdir():
+                    member.mode &= 0o777
+                tar.extract(member, output_dir)
 
     @staticmethod
     def _select_manifest_from_index(manifest_index: dict[str, Any]) -> str:
