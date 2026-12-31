@@ -39,9 +39,9 @@
 - [x] Add ephemeral APT `Acquire::Retries` config and cross-distro transient mirror/network retry (`Invoker.invoke_with_transient_retry`).
 
 ### Milestone 3: Standalone Fork Binary Release Rehearsal (Pre-Release)
-- [x] **Step 1 — Strip PyPI workflow & configure direct tag releases**: `.github/workflows/python-publish.yaml` is removed, `.github/workflows/release-binaries.yaml` triggers directly on `v*` tags across all 4 GNU/musl targets, and `tests/test_release_readiness.py` guards this configuration.
+- [x] **Step 1 — Configure direct GitHub binary tag releases**: `.github/workflows/release-binaries.yaml` triggers directly on `v*` tags across all 4 GNU/musl targets, and `tests/test_release_readiness.py` guards this configuration.
 - [x] **Step 2 — Cut & push `v0.0.0-rc1` rehearsal tag**: Run `git tag v0.0.0-rc1` and `git push origin v0.0.0-rc1`, and verify `release-binaries.yaml` builds all 4 GNU/musl `.tgz` binaries with clean `0.0.0rc1` version output, passes all 4 bare-container smoke tests, and publishes a GitHub **Pre-release**.
-- [x] **Step 3 — Clean up rehearsal tag & cut fork releases directly**: Run `gh release delete v0.0.0-rc1 --yes --cleanup-tag && git tag -d v0.0.0-rc1` after verifying `v0.0.0-rc1`. Because upstream is unmaintained, maintain this fork directly as the canonical source and cut versioned `v*` tags straight from the fork without PyPI uploads or upstream PR staging.
+- [x] **Step 3 — Clean up rehearsal tag & cut fork releases directly**: Run `gh release delete v0.0.0-rc1 --yes --cleanup-tag && git tag -d v0.0.0-rc1` after verifying `v0.0.0-rc1`. Because upstream is unmaintained, maintain this fork directly as the canonical source and cut versioned `v*` tags straight from the fork for GitHub Release distribution.
 
 ### Milestone 4: Native ARM64 CI & Caching Optimization (Completed)
 - [x] Split `linux/arm64` integration test cases onto native `ubuntu-24.04-arm` GitHub runners instead of QEMU on `ubuntu-latest` to eliminate cross-arch emulation overhead.
@@ -68,8 +68,8 @@ Verify all mocked/offline logic (`cli`, `apt` rollback, `gh_release` resolvers, 
 python -m pytest -m "not (integration or packaging or binary)" -v
 ```
 
-### Stage 2: Packaging Sanity Check (~15–30s, No Docker)
-Verify wheel build and CLI entry point installation:
+### Stage 2: Offline Wheel & CLI Sanity Check (Seconds, No Docker)
+Verify offline wheel build, bundled metadata, and CLI entry point installation:
 ```bash
 python -m pytest -m packaging -v tests/test_packaging.py
 ```

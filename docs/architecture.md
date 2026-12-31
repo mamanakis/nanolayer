@@ -55,7 +55,7 @@ flowchart TB
 
     Tests --> Unit["Offline Unit Tests"]
     Tests --> Harness["helpers.py (Devcontainer CLI Harness)"]
-    Tests --> PackTest["test_packaging.py (Local pypiserver)"]
+    Tests --> PackTest["test_packaging.py (Offline wheel & CLI test)"]
     Tests --> SmokeTest["test_binary_smoke.py (Bare-container binary test)"]
     Tests --> ReadyTest["test_release_readiness.py (Static release guards)"]
 
@@ -166,7 +166,7 @@ The repository uses a **four-tier pytest strategy** controlled by explicit marke
 | Tier | Pytest Marker / Command | Docker? | Network? | Purpose |
 |---|---|---|---|---|
 | **1. Offline Unit & Readiness** | `-m "not (integration or packaging or binary)"` | No | No | Fast logic tests for CLI, resolvers, HTTP retries, OS parity (`test_os_parity.py`), `AptInstallSession`, `ApkInstaller`, `DnfInstaller`, `PacmanInstaller`, `ZypperInstaller`, `OCIFeatureInstaller`, and `test_release_readiness.py` static guards. |
-| **2. Packaging** | `-m packaging` (`tests/test_packaging.py`) | No | PyPI extra index | Builds wheel + sdist into `tmp_path`, verifies `LICENSE` bundling, runs `twine check`, uploads to an ephemeral local `pypiserver`, installs into a fresh venv, and runs `nanolayer --version`. Also verifies clean prerelease tag versions (`0.0.0rc1`). |
+| **2. Packaging** | `-m packaging` (`tests/test_packaging.py`) | No | No | Builds a wheel offline (`--no-isolation`) into `tmp_path`, verifies `LICENSE` and `py.typed` bundling, installs the wheel into an isolated venv without network access, and runs `nanolayer --version`. Also verifies clean prerelease tag versions (`0.0.0rc1`). |
 | **3. Live & Container Integration** | `-m integration` (`tests/installers/**`, `tests/utils`) | Yes (installers) | Yes | Runs real installers inside target Linux images (`debian`, `ubuntu`, `alpine`, `almalinux`, `rockylinux`, `archlinux`, `opensuse`) across `linux/amd64` and `linux/arm64`, plus live OCI registry, `devcontainer-feature`, and GitHub `401` fallback checks. |
 | **4. Standalone Binary Smoke** | `-m binary` (`tests/test_binary_smoke.py`) | Yes | Yes | Mounts the frozen PyInstaller binary read-only into a bare container (no Python installed) and runs `--version`, distro package install (`apk`/`dnf`/`pacman`/`zypper`/`apt`), `gh-release` (`upx/upx`), and `devcontainer-feature` (`bash-command`). |
 
@@ -227,7 +227,7 @@ The repository consolidates automation into three focused workflows under `.gith
 | Workflow | Triggers | Purpose & Key Design Choices |
 |---|---|---|
 | **`run-tests.yaml`** (`Tests`) | `pull_request`, `push` (`main`), `workflow_dispatch` (`stage`) | Primary CI gate. Uses `dorny/paths-filter` (`changes` job) so docs-only PRs skip expensive test runs, caches Python `pip` wheels on all `setup-python` steps, splits `linux/amd64` (`ubuntu-latest`) and `linux/arm64` (`ubuntu-24.04-arm`) integration suites onto native runners without QEMU, and caches bootstrapped test-container layers via Buildx (`type=gha`). |
-| **`release-binaries.yaml`** (`Release Binaries`) | `push` (`tags: v*`), `workflow_dispatch` | Builds all 4 Linux target triples on **native** `ubuntu-24.04` (`x86_64`) and `ubuntu-24.04-arm` (`aarch64`) runners (avoiding QEMU emulation overhead), smoke-tests every archive in a matching bare container (`ubuntu:24.04`, `debian:bookworm-slim`, `alpine:3.21`), and publishes a GitHub Release via `softprops/action-gh-release` (auto-flagging prereleases when the tag contains `-`). No PyPI upload is performed; this fork distributes binaries directly via GitHub Releases. |
+| **`release-binaries.yaml`** (`Release Binaries`) | `push` (`tags: v*`), `workflow_dispatch` | Builds all 4 Linux target triples on **native** `ubuntu-24.04` (`x86_64`) and `ubuntu-24.04-arm` (`aarch64`) runners (avoiding QEMU emulation overhead), smoke-tests every archive in a matching bare container (`ubuntu:24.04`, `debian:bookworm-slim`, `alpine:3.21`), and publishes standalone binary archives directly via GitHub Releases (`softprops/action-gh-release`, auto-flagging prereleases when the tag contains `-`). |
 | **`pinact.yaml`** (`Pin GitHub Actions`) | `pull_request` (`.github/workflows/**`), monthly `schedule`, `workflow_dispatch` | Enforces SHA-pinned actions (`pinact run --check`) on PRs and opens/updates an automated `chore/pinact-update` PR monthly (`pinact run -u`) using `PINACT_TOKEN`. |
 | **`dependabot.yml`** | Monthly schedule | Opens PRs for `pip` (`pyproject.toml`) and `github-actions` updates. |
 

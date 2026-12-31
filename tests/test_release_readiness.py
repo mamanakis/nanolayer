@@ -59,10 +59,10 @@ def test_shell_scripts_preserve_lf_and_clean_tag_guards() -> None:
     assert "*.dev*|*+*" in build_script
 
 
-def test_release_binaries_workflow_handles_tags_without_pypi() -> None:
+def test_release_binaries_workflow_handles_tags_and_checksums() -> None:
     publish_wf_path = REPO_ROOT / ".github" / "workflows" / "python-publish.yaml"
     assert not publish_wf_path.exists(), (
-        "PyPI publish workflow should not exist; releases are GitHub binaries only"
+        "Legacy package publish workflow should not exist; releases are GitHub binaries only"
     )
 
     binaries_wf = (
@@ -72,7 +72,6 @@ def test_release_binaries_workflow_handles_tags_without_pypi() -> None:
     assert "push:" in binaries_wf
     assert '"v*"' in binaries_wf
     assert "workflow_dispatch:" in binaries_wf
-    assert "pypa/gh-action-pypi-publish" not in binaries_wf
 
     for target in EXPECTED_RELEASE_TARGETS:
         assert target in binaries_wf

@@ -227,7 +227,7 @@ python3 -m pytest -m 'not (integration or packaging or binary)'
 # Run live registry and Docker-backed installer checks
 python3 -m pytest -m integration
 
-# Run packaging validation (build + twine check + local pypiserver install)
+# Run offline wheel build and CLI entry-point validation
 python3 -m pytest -m packaging -v tests/test_packaging.py
 
 # Build & smoke-test the standalone PyInstaller binary in a bare container
