@@ -91,21 +91,29 @@ distro preferences; `--no-filter-assets-by-misc` disables sidecar and package
 exclusions (it does not add support for installing packages). Use these switches
 only if you have independently verified the selected asset.
 
-Bare `arm` is not treated as ARM64. Explicit GNU/glibc names are rejected on
-known musl targets, including Alpine. On glibc, a musl label alone does not prove
-a dynamic musl dependency, so such builds remain eligible but rank behind
-matching glibc or ABI-neutral names. Unmarked Linux payloads and portable scripts
-remain eligible when no marker rules them out; absence of a marker is not proof
-of compatibility or static linking. Selection uses filenames, not an ELF or
-archive-content compatibility check.
+Compact `<os><arch>` tokens (such as `linuxamd64` and `linuxarm64`) and
+`manylinux`/`musllinux` wheel-style platform markers are recognized. Bare `arm`
+is not treated as ARM64. Bare `x86` is treated as 32-bit `i386` when an explicit
+64-bit `x86_64`/`amd64`/`x64` asset exists in the release (or when marked 32-bit),
+and as `x86_64` only when no explicit 64-bit x86 sibling asset is published.
+Explicit GNU/glibc names (including `manylinux`) are rejected on known musl
+targets, including Alpine. On glibc, a musl label alone does not prove a dynamic
+musl dependency, so such builds remain eligible but rank behind matching glibc or
+ABI-neutral names. Unmarked Linux payloads and portable scripts remain eligible
+when no marker rules them out; absence of a marker is not proof of compatibility
+or static linking. Selection uses filenames, not an ELF or archive-content
+compatibility check.
 
-On format-only ties for the same target stem, `.tar.gz`/`.tgz` is preferred,
-followed by `.zip`, `.tar.xz`/`.txz`, and `.tar.bz2`/`.tbz2`. Variants (for
-example baseline, profiling, or FIPS) are not ranked. If multiple variants
-survive, use `--asset-regex` to name the intended asset. Multiple executable names in one command must come
-from a single archive; nanolayer checks the archive for those members. If
-filenames indicate separate components, install them in separate commands, or
-use `--asset-regex` to point to a verified shared archive if one exists.
+When surviving candidates differ only by a `static` marker (for example
+`tool_linux_amd64_static` vs. `tool_linux_amd64`), the `static` build is
+preferred. On format-only ties for the same target stem, `.tar.gz`/`.tgz` is
+preferred, followed by `.zip`, `.tar.xz`/`.txz`, and `.tar.bz2`/`.tbz2`. Other
+variants (for example baseline, profiling, or FIPS) are not ranked; if multiple
+variants survive, use `--asset-regex` to name the intended asset. Multiple
+executable names in one command must come from a single archive; nanolayer checks
+the archive for those members. If filenames indicate separate components, install
+them in separate commands, or use `--asset-regex` to point to a verified shared
+archive if one exists.
 
 ### 2. Debian / Ubuntu Packages (`apt-get`, `apt`, `aptitude`)
 
@@ -163,7 +171,7 @@ nanolayer --release-version  # Corresponding GitHub release tag (e.g. v0.6.0)
 
 | Variable | Description |
 |:---|:---|
-| `GITHUB_TOKEN` / `GH_TOKEN` | Optional GitHub token used to authenticate GitHub API and asset download requests (avoids unauthenticated rate limits). `GITHUB_TOKEN` takes precedence over `GH_TOKEN`. |
+| `GITHUB_TOKEN` / `GH_TOKEN` | Optional GitHub token used to authenticate GitHub API and asset download requests (avoids unauthenticated rate limits; also read from `/run/secrets/GITHUB_TOKEN`, `/run/secrets/GH_TOKEN`, or `/run/secrets/github_token`). `GITHUB_TOKEN` takes precedence over `GH_TOKEN`. Rejected tokens (`HTTP 401`) automatically fall back to unauthenticated requests, and resolved tokens are forwarded to child `devcontainer-feature` scripts. |
 | `NANOLAYER_VERBOSE` | Set to `1` to enable verbose `bash -x` execution during `devcontainer-feature` installations. |
 | `NANOLAYER_PROPAGATE_CLI_LOCATION` | Propagate `NANOLAYER_CLI_LOCATION` to child feature scripts so nested features reuse the existing binary (default: `1`). |
 | `NANOLAYER_CLI_LOCATION` | Explicit path to a `nanolayer` binary to expose to nested feature scripts. |
