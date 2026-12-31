@@ -15,8 +15,9 @@ This document describes the architecture of the `nanolayer` repository, how the 
 | **Single-layer hygiene** | Snapshot/restore package caches and purge temporary helpers (e.g., PPA tools) within one `RUN` step, including on failure. | Prevents bloated image layers without requiring brittle hand-written shell cleanup in every Dockerfile. |
 | **Zero-runtime-dependency distribution** | Standalone PyInstaller `--onefile` Linux binaries for `x86_64` and `aarch64` across `glibc` (`gnu`) and `musl`. | Target base images (e.g., `alpine`, `debian:bookworm-slim`) often lack Python 3.12+ or any Python runtime at all. |
 | **Offline-testable core logic** | Pure-Python resolvers (`ReleaseResolver`, `AssetResolver`, `BinaryResolver`) and `os-release`/HTTP abstractions decoupled from container execution. | Enables a fast unit-test feedback loop across Python 3.12–3.14 without Docker or network access. |
-| **Single source of truth for dependencies** | `pyproject.toml` defines runtime deps, `[binary]` (PyInstaller), and `[dev]` extras. | Keeps Dependabot updates centralized while preventing dev tools from leaking into release binary builds. |
-| **Supply-chain & release guardrails** | SHA-pinned GitHub Actions (`pinact.yaml`), static readiness tests (`test_release_readiness.py`), clean-tag version checks, and bare-container smoke tests before publishing releases. | Prevents unverified or dirty-versioned binaries from reaching GitHub Releases. |
+| **Single source of truth for dependencies & targets** | `pyproject.toml` defines runtime deps, `[binary]` (PyInstaller), and mirrored `[dev]` extras; `ci-targets.json` + `scripts/check_eol.py` syncs Python and container versions. | Centralizes grouped Dependabot and automated EOL bumps while keeping dev tools out of shipped binaries. |
+| **Supply-chain & release guardrails** | SHA-pinned GitHub Actions (`pinact.yaml`), Trivy `CRITICAL` runtime-venv scan, static readiness tests (`test_release_readiness.py`), clean-tag version checks, `SHA256SUMS`, and bare-container smoke tests. | Prevents vulnerable, unverified, or dirty-versioned binaries from reaching GitHub Releases without noisy OS-image false positives. |
+| **Progressive AI agent context** | Root `AGENTS.md` router + modular `.agents/skills/*/SKILL.md` playbooks for external CLI consumers and internal maintainers. | Gives coding agents exact CLI, installer, release, and CI invariants without scanning all repository files. |
 
 ---
 
@@ -27,10 +28,11 @@ flowchart TB
     Repo["nanolayer repository"]
 
     Repo --> Pkg["nanolayer/ (Core Python Package)"]
-    Repo --> Scripts["scripts/ (Binary Build Automation)"]
+    Repo --> Scripts["scripts/ (Build & Lifecycle Automation)"]
     Repo --> Tests["tests/ (4-Tier Pytest Suite)"]
     Repo --> GH[".github/ (CI/CD & Governance)"]
-    Repo --> Meta["pyproject.toml / docs/ / README.md"]
+    Repo --> Agents["AGENTS.md & .agents/skills/ (Agent Playbooks)"]
+    Repo --> Meta["pyproject.toml / ci-targets.json / docs/ / README.md"]
 
     Pkg --> Entry["__main__.py (Typer CLI entry point)"]
     Pkg --> CLI["cli/install.py (9 install subcommands)"]
@@ -49,11 +51,12 @@ flowchart TB
     Utils --> U2["linux_information_desk.py (/etc/os-release, /proc)"]
     Utils --> U3["http.py & github.py (retries + 401 fallback)"]
     Utils --> U4["oci_registry.py (OCI Bearer auth + SHA-256)"]
-    Utils --> U5["version.py (package & release version)"]
+    Utils --> U5["version.py & settings.py (NANOLAYER_* config)"]
 
     Scripts --> BuildSh["build_binary.sh (Containerized PyInstaller)"]
+    Scripts --> CheckEol["check_eol.py (endoflife.date target sync)"]
 
-    Tests --> Unit["Offline Unit Tests"]
+    Tests --> Unit["Offline Unit & Lifecycle Tests"]
     Tests --> Harness["helpers.py (Devcontainer CLI Harness)"]
     Tests --> PackTest["test_packaging.py (Offline wheel & CLI test)"]
     Tests --> SmokeTest["test_binary_smoke.py (Bare-container binary test)"]
@@ -61,6 +64,7 @@ flowchart TB
 
     GH --> WFTests["workflows/run-tests.yaml"]
     GH --> WFRel["workflows/release-binaries.yaml"]
+    GH --> WFLife["workflows/lifecycle-watch.yaml"]
     GH --> WFPin["workflows/pinact.yaml"]
     GH --> Dep["dependabot.yml"]
 ```
@@ -120,7 +124,7 @@ flowchart TB
 | **`linux_information_desk.py`** | Host OS & hardware probing | Parses `/etc/os-release` (falling back to `/usr/lib/os-release`) (`EnvFile`) and `/proc` files (`ProcFile`) without requiring root; normalizes `Architecture`, `Bitness`, and `LinuxReleaseID` using whitespace-tokenized `ID` / `ID_LIKE` matching (falling back to `ID` when `ID_LIKE` is blank) across Debian/Ubuntu/Raspbian, Alpine/Wolfi, RHEL/Fedora/Amazon/Azure/Mariner/Photon, openSUSE/SLES, and Arch/Manjaro. |
 | **`http.py` & `github.py`** | Resilient HTTP & GitHub auth | `urlopen_with_retry()` restricts schemes to `http://`/`https://`, validates IDNA hostnames, honors `NANOLAYER_HTTP_TIMEOUT` / `NANOLAYER_HTTP_RETRIES`, and retries HTTP `429, 500, 502, 503, 504` (plus `403` with `Retry-After`) and transient network errors with exponential backoff (`0.5 * 2**attempt`, respecting numeric or HTTP-date `Retry-After` up to 5s). `github.py` resolves tokens from `GITHUB_TOKEN`/`GH_TOKEN` or `/run/secrets/*` and retries unauthenticated on HTTP `401`. |
 | **`oci_registry.py`** | OCI Registry v2 client | Parses tag and `@sha256:` OCI refs (`parse_oci`), handles `401` `WWW-Authenticate: Bearer` token exchange (authenticating `ghcr.io` token requests when `GITHUB_TOKEN`/`GH_TOKEN` is set with anonymous fallback), resolves multi-arch OCI Image Indexes, filters non-feature attestation layers, and chunk-streams layer blobs with incremental `sha256:` verification. |
-| **`version.py`** | Self-version reporting | Resolves package version via `importlib.metadata.version("nanolayer")` and release tag against `mamanakis/nanolayer`. |
+| **`settings.py` & `version.py`** | Runtime settings & self-version reporting | `NanolayerSettings` loads `NANOLAYER_*` environment overrides (`pydantic-settings`); `version.py` resolves package version via `importlib.metadata.version("nanolayer")` and queries GitHub tags/releases against `NANOLAYER_REPO` (defaulting to `mamanakis/nanolayer`). |
 
 ### 3.5 Runtime Execution Sequence
 
@@ -213,23 +217,24 @@ sequenceDiagram
 - **Target compatibility**:
   - `glibc` targets build inside `quay.io/pypa/manylinux_2_28_{x86_64,aarch64}` (using `uv` to provision a managed Python 3.14 venv) so the resulting binary links against an older `glibc` baseline and runs across modern Debian, Ubuntu, RHEL/Fedora, SUSE, Arch, and Wolfi distros.
   - `musl` targets build inside `python:3.14-alpine` for native Alpine compatibility.
-- **Isolated PyInstaller install**: Builds the wheel (`python -m build --wheel`), installs `"${whl}[binary]"` (pulling only runtime deps + `pyinstaller` from `pyproject.toml`), and runs `pyinstaller --onefile --collect-all nanolayer --copy-metadata nanolayer --specpath build`.
+- **Isolated PyInstaller install**: Builds the wheel (`python -m build --wheel`), installs `"${whl}[binary]"` (pulling only runtime deps + `pyinstaller` from `pyproject.toml`), and runs `pyinstaller --onefile --collect-all nanolayer --copy-metadata nanolayer --hidden-import compression.zstd --specpath build` so `.zst` / `.tar.zst` decompression works out-of-the-box.
 - **Clean-tag guard**: When `GITHUB_REF_TYPE=tag`, the script executes `./dist/$BINARY_NAME --version` and aborts if the version contains `.dev` or `+` (preventing dirty or untagged builds from being published).
 
 ---
 
 ## 6. GitHub Actions Workflows & CI/CD Architecture
 
-The repository consolidates automation into three focused workflows under `.github/workflows/`, plus `.github/dependabot.yml`.
+The repository consolidates automation into four focused workflows under `.github/workflows/`, backed by `ci-targets.json` and `.github/dependabot.yml` (with PyPI publishing deliberately excluded in favor of verified GitHub Release binaries).
 
 ### 6.1 Workflow Responsibilities
 
 | Workflow | Triggers | Purpose & Key Design Choices |
 |---|---|---|
-| **`run-tests.yaml`** (`Tests`) | `pull_request`, `push` (`main`), `workflow_dispatch` (`stage`) | Primary CI gate. Uses `dorny/paths-filter` (`changes` job) so docs-only PRs skip expensive test runs, caches Python `pip` wheels on all `setup-python` steps, splits `linux/amd64` (`ubuntu-latest`) and `linux/arm64` (`ubuntu-24.04-arm`) integration suites onto native runners without QEMU, and caches bootstrapped test-container layers via Buildx (`type=gha`). |
-| **`release-binaries.yaml`** (`Release Binaries`) | `push` (`tags: v*`), `workflow_dispatch` | Builds all 4 Linux target triples on **native** `ubuntu-24.04` (`x86_64`) and `ubuntu-24.04-arm` (`aarch64`) runners (avoiding QEMU emulation overhead), smoke-tests every archive in a matching bare container (`ubuntu:24.04`, `debian:bookworm-slim`, `alpine:3.21`), and publishes standalone binary archives directly via GitHub Releases (`softprops/action-gh-release`, auto-flagging prereleases when the tag contains `-`). |
-| **`pinact.yaml`** (`Pin GitHub Actions`) | `pull_request` (`.github/workflows/**`), monthly `schedule`, `workflow_dispatch` | Enforces SHA-pinned actions (`pinact run --check`) on PRs and opens/updates an automated `chore/pinact-update` PR monthly (`pinact run -u`) using `PINACT_TOKEN`. |
-| **`dependabot.yml`** | Monthly schedule | Opens PRs for `pip` (`pyproject.toml`) and `github-actions` updates. |
+| **`run-tests.yaml`** (`Tests`) | `pull_request`, `push` (`main`), `workflow_dispatch` (`stage`) | Primary CI gate. Uses `dorny/paths-filter` (`changes` job) so docs-only PRs skip heavy test runs, caches Python `pip` wheels across all 7 `setup-python` steps, runs a Trivy `CRITICAL --ignore-unfixed` gate against an isolated runtime venv (`security-scan`), splits `linux/amd64` (`ubuntu-latest`) and `linux/arm64` (`ubuntu-24.04-arm`) integration suites onto native runners without QEMU, and caches bootstrapped test-container layers via Buildx (`type=gha`). |
+| **`release-binaries.yaml`** (`Release Binaries`) | `push` (`tags: v*`), `workflow_dispatch` | Builds all 4 Linux target triples on **native** `ubuntu-24.04` (`x86_64`) and `ubuntu-24.04-arm` (`aarch64`) runners, smoke-tests every archive in a matching bare container (`ubuntu:24.04`, `debian:bookworm-slim`, `alpine:3.21`), generates and verifies `SHA256SUMS` (`sha256sum -c SHA256SUMS`), and publishes the `.tgz` archives + `SHA256SUMS` to GitHub Releases (`softprops/action-gh-release`, auto-flagging prereleases when the tag contains `-`). |
+| **`lifecycle-watch.yaml`** (`Lifecycle & LTS Watchdog`) | Monthly `schedule`, `workflow_dispatch` (`upgrade_newer`) | Runs `scripts/check_eol.py --apply-upgrades` against `endoflife.date` (`ci-targets.json`), auto-bumping approaching-EOL container tags across synced workflow/test files in a `chore/lifecycle-target-update` PR or opening/updating a deduplicated tracking issue. Honors `vars.ENABLE_SCHEDULED_MAINTENANCE != 'false'`. |
+| **`pinact.yaml`** (`Pin GitHub Actions`) | `pull_request` (`.github/workflows/**`), monthly `schedule`, `workflow_dispatch` | Enforces SHA-pinned actions (`pinact run --check`) on PRs and opens/updates an automated `chore/pinact-update` PR monthly (`pinact run -u`) using `PINACT_TOKEN` (honoring `ENABLE_SCHEDULED_MAINTENANCE`). |
+| **`dependabot.yml`** | Monthly schedule | Opens grouped monthly PRs separating `runtime-dependencies` (`pydantic*`, `typer*`, `natsort*`), `dev-dependencies`, and `github-actions`. |
 
 ### 6.2 CI & Release Pipeline Flow
 
@@ -239,8 +244,9 @@ flowchart TB
         direction TB
         TrigCI["Trigger: PR / push main / workflow_dispatch"] --> Filter["changes (dorny/paths-filter)"]
         Filter -->|"relevant_files or stage=lint-unit"| Lint["lint-and-typecheck (Py 3.12: ruff + mypy)"]
+        Filter -->|"relevant_files or stage=security"| SecJ["security-scan (Trivy CRITICAL runtime venv gate)"]
         Filter -->|"relevant_files or stage=lint-unit"| UnitJ["unit-tests (Py 3.12, 3.13, 3.14)"]
-        Filter -->|"relevant_files or stage=packaging-registry"| PackJ["packaging-test (Py 3.12, 3.14)"]
+        Filter -->|"relevant_files or stage=packaging-registry"| PackJ["packaging-test (Offline wheel & CLI: Py 3.12, 3.14)"]
         Filter -->|"relevant_files or stage=packaging-registry"| RegJ["registry-integration (tests/utils)"]
         Filter -->|"relevant_files or stage=integration"| IntJ["run-tests (Native amd64 & ubuntu-24.04-arm + GHA layer cache:<br/>pkg-managers & gh-release-and-feature)"]
         Filter -->|"main / packaging_files / stage=binary"| BinJ["binary-smoke-test (Bookworm build + bare-container smoke)"]
@@ -250,13 +256,14 @@ flowchart TB
         direction TB
         TrigRel["Trigger: push tag v* / workflow_dispatch"] --> BuildM["build matrix (4 native runners:<br/>x86_64 & aarch64 x gnu & musl)"]
         BuildM -->|"upload binary-*.tgz"| SmokeM["smoke-test matrix (4 bare containers:<br/>ubuntu, debian, alpine x2)"]
-        SmokeM -->|"all 4 pass & refs/tags/*"| PubRel["publish-release (softprops/action-gh-release)<br/>prerelease if tag contains '-'"]
+        SmokeM -->|"all 4 pass & refs/tags/*"| PubRel["publish-release (SHA256SUMS + softprops/action-gh-release)<br/>prerelease if tag contains '-'"]
     end
 
-    subgraph SEC ["pinact.yaml (Supply-Chain Guard)"]
+    subgraph SEC ["pinact.yaml & lifecycle-watch.yaml (Maintenance & Supply-Chain)"]
         direction TB
         TrigPin["PR on .github/workflows/**"] --> CheckPin["check-pinned (pinact run --check)"]
         SchedPin["Monthly cron / manual"] --> UpdPin["update-pinned (pinact run -u -> PR)"]
+        SchedEol["Monthly cron / manual"] --> CheckEolJob["check-lifecycle (scripts/check_eol.py -> PR / issue)"]
     end
 ```
 
@@ -264,6 +271,20 @@ flowchart TB
 
 ## 7. Versioning, Packaging & Cross-Platform Conventions
 
-- **Dynamic versioning**: `pyproject.toml` declares `dynamic = ["version"]` backed by `setuptools-scm`. Clean Git tags (e.g., `v0.6.0`, `v0.0.0-rc1`) resolve to PEP 440 versions (`0.6.0`, `0.0.0rc1`) without hardcoding version strings in source files.
-- **Type safety & packaging**: `nanolayer/py.typed` is included via `[tool.setuptools.package-data]` and verified by `tests/test_release_readiness.py`.
-- **Line-ending discipline**: Because contributors may work on Windows, `tests/test_release_readiness.py` explicitly asserts that `scripts/build_binary.sh` and `.devcontainer/setup.sh` retain LF (`\n`) line endings so Linux containers never fail with `CRLF` shebang errors.
+- **Dynamic versioning & GitHub-only distribution**: `pyproject.toml` declares `dynamic = ["version"]` backed by `setuptools-scm`. Clean Git tags (e.g., `v0.6.0`, `v0.0.0-rc1`) resolve to PEP 440 versions (`0.6.0`, `0.0.0rc1`) without hardcoded version strings, and `tests/test_packaging.py` verifies wheel builds and CLI entry points completely offline.
+- **Type safety & packaging**: `nanolayer/py.typed` is included via `[tool.setuptools.package-data]` and verified by `tests/test_release_readiness.py`; `mypy` runs with `python_version = "3.12"` and `platform = "linux"` even on Windows hosts.
+- **Line-ending discipline**: Because contributors may work on Windows, `tests/test_release_readiness.py` explicitly asserts that `scripts/build_binary.sh` and `.devcontainer/setup.sh` retain LF (`\n`) line endings, and `scripts/check_eol.py` writes LF-normalized files (`_write_lf_text()`).
+
+---
+
+## 8. AI Agent Context & Portable Skills (`AGENTS.md` & `.agents/skills/`)
+
+To support both external Dev Container Feature / Dockerfile authors and internal repository maintainers with minimal token overhead, guidance is split into a root router and four focused skill playbooks:
+
+| File | Audience | Scope |
+|---|---|---|
+| **`AGENTS.md`** | All agents | Entry-point routing table, repository map, non-negotiable invariants, and Linux/Windows verification commands. |
+| **`.agents/skills/use-nanolayer-cli/SKILL.md`** | External consumers | Single-layer Dockerfile bootstrap + `SHA256SUMS` verification, subcommand flags, `gh-release` tie-breaking, and `NANOLAYER_*` env vars. |
+| **`.agents/skills/develop-installers-and-resolvers/SKILL.md`** | Internal contributors | Distro installer contract (input sanitization, transient retries, `add_note` error preservation), `gh-release` 3-stage pipeline, and `OCIFeatureInstaller`. |
+| **`.agents/skills/verify-and-release/SKILL.md`** | QA & release engineers | 4-tier `pytest` suite, `ruff`/`mypy` gates, containerized PyInstaller builds, and `v*` GitHub Release procedures. |
+| **`.agents/skills/maintain-targets-and-ci/SKILL.md`** | Maintainers | `ci-targets.json` + `scripts/check_eol.py` updates, `test_release_readiness.py` static workflow assertions, `pinact` SHA pinning, and Dependabot/Trivy upkeep. |

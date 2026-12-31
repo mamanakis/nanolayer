@@ -201,7 +201,7 @@ nanolayer --release-version  # Corresponding GitHub release tag (e.g. v0.6.0)
 
 | Variable | Description |
 |:---|:---|
-| `GITHUB_TOKEN` / `GH_TOKEN` | Optional GitHub token used to authenticate GitHub API and asset download requests (avoids unauthenticated rate limits). `GITHUB_TOKEN` takes precedence over `GH_TOKEN`. |
+| `GITHUB_TOKEN` / `GH_TOKEN` | Optional GitHub token used to authenticate GitHub API, release asset, and `ghcr.io` OCI token requests (also reads Docker secrets at `/run/secrets/{GITHUB_TOKEN,GH_TOKEN,github_token}` and falls back unauthenticated on `HTTP 401`). `GITHUB_TOKEN` takes precedence over `GH_TOKEN`. |
 | `NANOLAYER_VERBOSE` | Set to `1` to enable verbose `bash -x` execution during `devcontainer-feature` installations. |
 | `NANOLAYER_PROPAGATE_CLI_LOCATION` | Propagate `NANOLAYER_CLI_LOCATION` to child feature scripts so nested features reuse the existing binary (default: `1`). |
 | `NANOLAYER_CLI_LOCATION` | Explicit path to a `nanolayer` binary to expose to nested feature scripts. |
@@ -211,25 +211,42 @@ nanolayer --release-version  # Corresponding GitHub release tag (e.g. v0.6.0)
 | `NANOLAYER_NETWORK_RETRIES` | Override transient mirror/DNS retry count for distro package manager commands and APT `Acquire::Retries` (default: `2`, APT `3`). |
 | `NANOLAYER_REPO` | Override the GitHub `owner/repo` queried by `nanolayer --release-version` (default: `mamanakis/nanolayer`). |
 
+## AI Agent Context & Skills
+
+This repository includes structured context and task-specific playbooks for AI coding agents (Claude Code, Codex, Gemini, Cursor, Aider, etc.):
+
+- **[AGENTS.md](AGENTS.md)**: Root router, repository map, non-negotiable invariants, and fast verification gates.
+- **[`.agents/skills/use-nanolayer-cli/SKILL.md`](.agents/skills/use-nanolayer-cli/SKILL.md)**: External guide for authoring Dockerfiles and Dev Container Features with `nanolayer` (single-layer bootstrap + `SHA256SUMS` verification, subcommand flags, and `gh-release` resolution rules).
+- **[`.agents/skills/develop-installers-and-resolvers/SKILL.md`](.agents/skills/develop-installers-and-resolvers/SKILL.md)**: Internal engineering playbook for adding/modifying distro installers, `LinuxInformationDesk`, `gh-release` resolvers, and `OCIFeatureInstaller`.
+- **[`.agents/skills/verify-and-release/SKILL.md`](.agents/skills/verify-and-release/SKILL.md)**: Running the 4-tier `pytest` suite, building standalone PyInstaller binaries, and cutting `v*` GitHub Releases.
+- **[`.agents/skills/maintain-targets-and-ci/SKILL.md`](.agents/skills/maintain-targets-and-ci/SKILL.md)**: Managing OS/Python lifecycles (`ci-targets.json` & `scripts/check_eol.py`), SHA-pinned workflows (`pinact`), Dependabot groups, and `test_release_readiness.py` guards.
+
 ## Development & Testing
 
-For an in-depth overview of the package structure, installer internals, test harness, and CI/CD workflows, see [docs/architecture.md](docs/architecture.md).
+For an in-depth overview of the package structure, installer internals, test harness, and CI/CD workflows, see [docs/architecture.md](docs/architecture.md) and [docs/next-steps.md](docs/next-steps.md).
 
-Use the provided `.devcontainer` or a Linux host with Python 3.12+. The unit suite needs neither Docker nor network access after dependency installation. The Docker-backed checks also need Docker, Buildx/QEMU, and `@devcontainers/cli`.
+Use the provided `.devcontainer` or a Python 3.12+ environment. Static checks, offline unit tests, and wheel packaging checks need neither Docker nor network access after dependency installation. Container integration and binary smoke tests require Linux + Docker + Buildx and `@devcontainers/cli`.
 
 ```shell
 # Install in editable mode with dev dependencies
 python3 -m pip install --no-build-isolation -e '.[dev]'
 
-# Run the offline unit suite (after dependencies are installed)
-python3 -m pytest -m 'not (integration or packaging or binary)'
+# Run static lint and type checks
+python3 -m ruff check .
+python3 -m mypy nanolayer tests scripts
 
-# Run live registry and Docker-backed installer checks
-python3 -m pytest -m integration
+# Run the offline unit & release-readiness suite
+python3 -m pytest -m 'not (integration or packaging or binary)'
 
 # Run offline wheel build and CLI entry-point validation
 python3 -m pytest -m packaging -v tests/test_packaging.py
 
+# Run live registry and Docker-backed installer checks
+python3 -m pytest -m integration
+
 # Build & smoke-test the standalone PyInstaller binary in a bare container
 python3 -m pytest -m binary -v tests/test_binary_smoke.py
+
+# Check tracked OS/Python targets in ci-targets.json against endoflife.date
+python3 scripts/check_eol.py
 ```
