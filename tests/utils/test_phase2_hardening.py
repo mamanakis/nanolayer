@@ -25,11 +25,11 @@ from nanolayer.utils.http import DEFAULT_HTTP_TIMEOUT, urlopen_with_retry
 
 class _DummyResponse:
     def __init__(self, body: bytes) -> None:
-        self._body = body
+        self._stream = io.BytesIO(body)
         self.closed = False
 
-    def read(self) -> bytes:
-        return self._body
+    def read(self, size: int | None = -1) -> bytes:
+        return self._stream.read(size)
 
     def close(self) -> None:
         self.closed = True
