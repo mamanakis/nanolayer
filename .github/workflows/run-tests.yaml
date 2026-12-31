@@ -11,6 +11,7 @@ on:
         options:
           - all
           - lint-unit
+          - security
           - packaging-registry
           - integration
           - binary
@@ -70,6 +71,43 @@ jobs:
         run: ruff check nanolayer tests
       - name: Type-check with mypy
         run: mypy nanolayer tests
+
+  security-scan:
+    needs: [changes]
+    if: ${{ (github.event_name != 'workflow_dispatch' && needs.changes.outputs.relevant_files == 'true') || (github.event_name == 'workflow_dispatch' && (github.event.inputs.stage == 'all' || github.event.inputs.stage == '' || github.event.inputs.stage == 'security')) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+          cache: "pip"
+          cache-dependency-path: "pyproject.toml"
+      - name: Install shipped runtime package into isolated venv
+        run: |
+          python -m venv /tmp/nanolayer-audit-venv
+          /tmp/nanolayer-audit-venv/bin/pip install .
+      - name: Install Trivy CLI
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download --repo aquasecurity/trivy --pattern 'trivy_*_Linux-64bit.tar.gz' -D /tmp
+          tar -xzf /tmp/trivy_*_Linux-64bit.tar.gz -C /usr/local/bin trivy
+          trivy --version
+      - name: Report runtime dependency advisories (non-blocking summary)
+        run: |
+          {
+            echo "### Trivy Runtime Dependency Scan Summary"
+            echo ""
+            echo '```text'
+            trivy fs --scanners vuln --pkg-types library --severity LOW,MEDIUM,HIGH,CRITICAL --exit-code 0 /tmp/nanolayer-audit-venv
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Enforce critical fixable runtime dependency gate
+        run: |
+          trivy fs --scanners vuln --pkg-types library --severity CRITICAL --ignore-unfixed --exit-code 1 /tmp/nanolayer-audit-venv
 
   unit-tests:
     needs: [changes]

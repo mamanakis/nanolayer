@@ -1,0 +1,102 @@
+name: Lifecycle & LTS Watchdog
+
+on:
+  schedule:
+    # Run monthly on the 1st at 07:00 UTC
+    - cron: "0 7 1 * *"
+  workflow_dispatch:
+    inputs:
+      upgrade_newer:
+        description: "Proactively bump active targets to newer LTS/stable releases"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check-lifecycle:
+    name: Check OS & Python EOL status
+    if: github.event_name != 'schedule' || vars.ENABLE_SCHEDULED_MAINTENANCE != 'false'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.PINACT_TOKEN || secrets.GITHUB_TOKEN }}
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Check endoflife.date and apply safe LTS/stable bumps
+        id: eol
+        env:
+          UPGRADE_NEWER: ${{ inputs.upgrade_newer && 'true' || 'false' }}
+        run: |
+          EXTRA_ARGS=""
+          if [ "$UPGRADE_NEWER" = "true" ]; then
+            EXTRA_ARGS="--upgrade-newer"
+          fi
+          python scripts/check_eol.py \
+            --apply-upgrades \
+            $EXTRA_ARGS \
+            --json-report /tmp/eol-report.json \
+            --markdown-report /tmp/eol-report.md
+          cat /tmp/eol-report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Open PR or deduplicated tracking issue when action is needed
+        env:
+          GH_TOKEN: ${{ secrets.PINACT_TOKEN || secrets.GITHUB_TOKEN }}
+          HAS_PINACT_TOKEN: ${{ secrets.PINACT_TOKEN != '' && 'true' || 'false' }}
+        run: |
+          STATUS="$(python -c 'import json; print(json.load(open("/tmp/eol-report.json"))["status"])')"
+          HAS_DIFF="false"
+          if ! git diff --quiet; then
+            HAS_DIFF="true"
+          fi
+
+          WORKFLOW_TOUCHED="false"
+          if ! git diff --quiet -- .github/workflows; then
+            WORKFLOW_TOUCHED="true"
+          fi
+
+          PR_CREATED="false"
+          if [ "$HAS_DIFF" = "true" ] && { [ "$WORKFLOW_TOUCHED" = "false" ] || [ "$HAS_PINACT_TOKEN" = "true" ]; }; then
+            BRANCH="chore/lifecycle-target-update"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git checkout -B "$BRANCH"
+            git add -A
+            git commit -m "chore: bump container targets for upcoming EOL"
+            git push --force origin "$BRANCH"
+
+            EXISTING_PR="$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
+            if [ -z "$EXISTING_PR" ]; then
+              gh pr create \
+                --base main \
+                --head "$BRANCH" \
+                --title "chore: bump container targets for upcoming EOL" \
+                --body-file /tmp/eol-report.md
+            else
+              gh pr edit "$EXISTING_PR" --body-file /tmp/eol-report.md
+            fi
+            PR_CREATED="true"
+          fi
+
+          if [ "$STATUS" = "attention_needed" ] || { [ "$HAS_DIFF" = "true" ] && [ "$PR_CREATED" = "false" ]; }; then
+            ISSUE_TITLE="chore: upcoming OS or Python EOL detected by lifecycle-watch"
+            EXISTING_ISSUE="$(gh issue list --state open --search "\"$ISSUE_TITLE\" in:title" --json number --jq '.[0].number // empty')"
+            if [ -z "$EXISTING_ISSUE" ]; then
+              gh issue create --title "$ISSUE_TITLE" --body-file /tmp/eol-report.md
+            else
+              gh issue edit "$EXISTING_ISSUE" --body-file /tmp/eol-report.md
+            fi
+          fi

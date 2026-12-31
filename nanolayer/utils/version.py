@@ -1,10 +1,25 @@
 import json
+import os
 from importlib.metadata import version
 
 from nanolayer.utils.github import github_urlopen
+from nanolayer.utils.settings import DEFAULT_REPO, ENV_REPO, NanolayerSettings
 
-OWN_REPO = "mamanakis/nanolayer"
+OWN_REPO = DEFAULT_REPO
 OWN_PACKAGE = "nanolayer"
+
+
+def resolve_own_repo() -> str:
+    env_repo = os.environ.get(ENV_REPO, "").strip()
+    if env_repo:
+        return env_repo
+    try:
+        configured = NanolayerSettings().repo.strip()
+        if configured:
+            return configured
+    except Exception:
+        pass
+    return OWN_REPO
 
 
 def _resolve_package_version(package: str) -> str:
@@ -29,9 +44,10 @@ def resolve_own_package_version() -> str:
 
 
 def resolve_own_release_version() -> str:
+    repo = resolve_own_repo()
     package_version = _resolve_package_version(OWN_PACKAGE)
-    tags = _get_github_tags(OWN_REPO)
+    tags = _get_github_tags(repo)
     if f"v{package_version}" in tags:
         return f"v{package_version}"
 
-    return _get_latest_release(OWN_REPO)
+    return _get_latest_release(repo)

@@ -1,0 +1,147 @@
+import importlib.util
+import json
+import sys
+from datetime import date
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+
+def _load_check_eol_module() -> ModuleType:
+    repo_root = Path(__file__).resolve().parents[2]
+    script_path = repo_root / "scripts" / "check_eol.py"
+    spec = importlib.util.spec_from_file_location("check_eol", script_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_lifecycle_watch_upgrades_eol_lts_and_codename_targets(
+    tmp_path: Path,
+) -> None:
+    check_eol = _load_check_eol_module()
+
+    wf_file = tmp_path / "release-binaries.yaml"
+    wf_file.write_bytes(
+        b'smoke_a: "ubuntu:24.04"\nsmoke_b: "debian:bookworm-slim"\n'
+    )
+    manifest_path = tmp_path / "ci-targets.json"
+    manifest = {
+        "policy": {"warn_days_before_eol": 90},
+        "python": {"product": "python", "cycles": ["3.12", "3.14"]},
+        "containers": {
+            "ubuntu": {
+                "product": "ubuntu",
+                "cycle": "24.04",
+                "lts_only": True,
+                "image": "ubuntu:24.04",
+                "image_template": "ubuntu:{cycle}",
+                "sync_files": ["release-binaries.yaml"],
+            },
+            "debian": {
+                "product": "debian",
+                "cycle": "12",
+                "codename": "bookworm",
+                "lts_only": False,
+                "image": "debian:bookworm-slim",
+                "image_template": "debian:{codename_lower}-slim",
+                "sync_files": ["release-binaries.yaml"],
+            },
+        },
+    }
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    fake_api: dict[str, list[dict[str, Any]]] = {
+        "python": [
+            {"cycle": "3.14", "eol": "2030-10-31"},
+            {"cycle": "3.12", "eol": "2028-10-31"},
+        ],
+        "ubuntu": [
+            # Non-LTS 25.10 must be skipped when lts_only=True.
+            {"cycle": "26.04", "lts": True, "eol": "2031-05-31"},
+            {"cycle": "25.10", "lts": False, "eol": "2029-07-15"},
+            {"cycle": "24.04", "lts": True, "eol": "2027-02-01"},
+        ],
+        "debian": [
+            {"cycle": "13", "codename": "Trixie", "eol": "2028-06-10"},
+            {"cycle": "12", "codename": "Bookworm", "eol": "2026-06-10"},
+        ],
+    }
+
+    report = check_eol.run_lifecycle_check(
+        repo_root=tmp_path,
+        manifest_path=manifest_path,
+        today=date(2026, 12, 30),
+        apply_upgrades=True,
+        fetcher=lambda product: fake_api[product],
+    )
+
+    assert report["status"] == "upgraded"
+    assert report["alerts"] == []
+    assert len(report["upgraded"]) == 2
+
+    updated_wf_bytes = wf_file.read_bytes()
+    assert b"\r\n" not in updated_wf_bytes
+    updated_wf = updated_wf_bytes.decode("utf-8")
+    assert '"ubuntu:26.04"' in updated_wf
+    assert '"debian:trixie-slim"' in updated_wf
+
+    updated_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert updated_manifest["containers"]["ubuntu"]["image"] == "ubuntu:26.04"
+    assert updated_manifest["containers"]["debian"]["codename"] == "trixie"
+    assert updated_manifest["containers"]["debian"]["image"] == "debian:trixie-slim"
+
+    md = check_eol.format_markdown_report(report)
+    assert "ubuntu:26.04" in md
+    assert "debian:trixie-slim" in md
+
+
+def test_lifecycle_watch_reports_python_eol_alerts_without_mutating_healthy_targets(
+    tmp_path: Path,
+) -> None:
+    check_eol = _load_check_eol_module()
+
+    manifest_path = tmp_path / "ci-targets.json"
+    manifest = {
+        "policy": {"warn_days_before_eol": 90},
+        "python": {"product": "python", "cycles": ["3.12", "3.14"]},
+        "containers": {
+            "alpine": {
+                "product": "alpine",
+                "cycle": "3.21",
+                "lts_only": False,
+                "image": "alpine:3.21",
+                "image_template": "alpine:{cycle}",
+                "sync_files": [],
+            }
+        },
+    }
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    fake_api: dict[str, list[dict[str, Any]]] = {
+        "python": [
+            {"cycle": "3.15", "eol": False},
+            {"cycle": "3.14", "eol": "2030-10-31"},
+            {"cycle": "3.12", "eol": "2027-01-15"},
+        ],
+        "alpine": [
+            {"cycle": "3.22", "eol": "2028-05-01"},
+            {"cycle": "3.21", "eol": "2028-01-01"},
+        ],
+    }
+
+    report = check_eol.run_lifecycle_check(
+        repo_root=tmp_path,
+        manifest_path=manifest_path,
+        today=date(2026, 12, 30),
+        apply_upgrades=True,
+        fetcher=lambda product: fake_api[product],
+    )
+
+    assert report["status"] == "attention_needed"
+    assert report["upgraded"] == []
+    assert len(report["alerts"]) == 1
+    assert report["alerts"][0]["target"] == "python:3.12"
+    assert "3.15" in report["alerts"][0]["recommendation"]

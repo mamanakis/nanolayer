@@ -1,3 +1,4 @@
+import json
 import shutil
 import subprocess
 import tomllib
@@ -6,6 +7,8 @@ from types import SimpleNamespace
 
 import helpers
 import pytest
+
+from nanolayer.utils import version as version_mod
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -72,6 +75,8 @@ def test_release_binaries_workflow_handles_tags_without_pypi() -> None:
 
     for target in EXPECTED_RELEASE_TARGETS:
         assert target in binaries_wf
+    assert "SHA256SUMS" in binaries_wf
+    assert "sha256sum -c SHA256SUMS" in binaries_wf
     assert "prerelease: ${{ contains(github.ref_name, '-') }}" in binaries_wf
     assert "generate_release_notes: true" in binaries_wf
 
@@ -125,8 +130,9 @@ def test_run_tests_workflow_uses_native_arm64_and_caching() -> None:
     assert 'runner: "ubuntu-latest"' in run_tests_wf
     assert 'pytest_filter: "arm64"' in run_tests_wf
     assert 'pytest_filter: "not arm64"' in run_tests_wf
-    assert run_tests_wf.count('cache: "pip"') == 6
-    assert run_tests_wf.count('cache-dependency-path: "pyproject.toml"') == 6
+    assert run_tests_wf.count('cache: "pip"') == 7
+    assert run_tests_wf.count('cache-dependency-path: "pyproject.toml"') == 7
+    assert "--severity CRITICAL --ignore-unfixed --exit-code 1" in run_tests_wf
     assert "uses: ./.gha-cache-export" in run_tests_wf
     assert "NANOLAYER_DOCKER_CACHE_SCOPE" in run_tests_wf
 
@@ -190,3 +196,54 @@ def test_prepare_cached_base_image_uses_gha_cache_and_deduplicates(
     assert len(commands) == 2
     assert "--cache-to" in commands[0]
     assert "--cache-to" not in commands[1]
+
+
+def test_ci_targets_manifest_maintenance_guards_and_repo_override(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    manifest_path = REPO_ROOT / "ci-targets.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    run_tests_wf = (
+        REPO_ROOT / ".github" / "workflows" / "run-tests.yaml"
+    ).read_text(encoding="utf-8")
+    for py_minor in manifest["python"]["cycles"]:
+        assert f'"{py_minor}"' in run_tests_wf
+
+    for name, cfg in manifest["containers"].items():
+        image = cfg["image"]
+        for rel_file in cfg["sync_files"]:
+            content = (REPO_ROOT / rel_file).read_text(encoding="utf-8")
+            assert image in content, f"{name} image {image!r} missing from {rel_file}"
+
+    dependabot_cfg = (REPO_ROOT / ".github" / "dependabot.yml").read_text(
+        encoding="utf-8"
+    )
+    assert "groups:" in dependabot_cfg
+    assert "runtime-dependencies:" in dependabot_cfg
+    assert "dev-dependencies:" in dependabot_cfg
+
+    pinact_wf = (REPO_ROOT / ".github" / "workflows" / "pinact.yaml").read_text(
+        encoding="utf-8"
+    )
+    lifecycle_wf = (
+        REPO_ROOT / ".github" / "workflows" / "lifecycle-watch.yaml"
+    ).read_text(encoding="utf-8")
+    assert "ENABLE_SCHEDULED_MAINTENANCE" in pinact_wf
+    assert "ENABLE_SCHEDULED_MAINTENANCE" in lifecycle_wf
+
+    monkeypatch.delenv("NANOLAYER_REPO", raising=False)
+    assert version_mod.resolve_own_repo() == version_mod.OWN_REPO
+
+    seen_repos: list[str] = []
+
+    def _fake_tags(repo: str) -> list[str]:
+        seen_repos.append(repo)
+        return ["v1.0.0"]
+
+    monkeypatch.setenv("NANOLAYER_REPO", "devcontainers-extra/nanolayer")
+    monkeypatch.setattr(version_mod, "_resolve_package_version", lambda pkg: "1.0.0")
+    monkeypatch.setattr(version_mod, "_get_github_tags", _fake_tags)
+    assert version_mod.resolve_own_repo() == "devcontainers-extra/nanolayer"
+    assert version_mod.resolve_own_release_version() == "v1.0.0"
+    assert seen_repos == ["devcontainers-extra/nanolayer"]

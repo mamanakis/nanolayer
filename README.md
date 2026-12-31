@@ -15,6 +15,8 @@ Prebuilt standalone Linux binaries are published on [GitHub Releases](https://gi
 | `nanolayer-aarch64-unknown-linux-gnu.tgz` | `aarch64` (`arm64`) | `glibc` (Debian, Ubuntu, RHEL, SUSE, Arch, Wolfi, etc.) |
 | `nanolayer-aarch64-unknown-linux-musl.tgz` | `aarch64` (`arm64`) | `musl` (Alpine) |
 
+Each release also publishes a `SHA256SUMS` manifest alongside the archives so Dockerfiles and scripts can verify downloads via `sha256sum -c`.
+
 ## Why Nanolayer?
 
 Standard `apt-get` commands leave package index lists in `/var/lib/apt/lists` unless manually cleaned:
@@ -204,6 +206,7 @@ nanolayer --release-version  # Corresponding GitHub release tag (e.g. v0.6.0)
 | `NANOLAYER_PROPAGATE_CLI_LOCATION` | Propagate `NANOLAYER_CLI_LOCATION` to child feature scripts so nested features reuse the existing binary (default: `1`). |
 | `NANOLAYER_CLI_LOCATION` | Explicit path to a `nanolayer` binary to expose to nested feature scripts. |
 | `NANOLAYER_FORCE_CLI_INSTALLATION` | Force nested feature scripts to download a fresh `nanolayer` binary even if one is already present. |
+| `NANOLAYER_REPO` | Override the GitHub `owner/repo` queried by `nanolayer --release-version` (default: `mamanakis/nanolayer`). |
 
 ## Development & Testing
 

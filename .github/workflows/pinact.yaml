@@ -39,24 +39,33 @@ jobs:
 
   update-pinned:
     name: Update and pin GitHub Actions to commit SHAs
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: (github.event_name == 'schedule' && vars.ENABLE_SCHEDULED_MAINTENANCE != 'false') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
-      - name: Verify PINACT_TOKEN secret is configured
+      - name: Check PINACT_TOKEN availability
+        id: token_check
         env:
           PINACT_TOKEN: ${{ secrets.PINACT_TOKEN }}
         run: |
           if [ -z "$PINACT_TOKEN" ]; then
+            if [ "${GITHUB_EVENT_NAME}" = "schedule" ]; then
+              echo "::notice::Skipping scheduled pinact PR creation because PINACT_TOKEN secret is not configured."
+              echo "has_token=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             echo "::error::PINACT_TOKEN secret is required to push changes under .github/workflows/. Add a PAT with Workflows, Contents, and Pull requests write access as repository secret PINACT_TOKEN."
             exit 1
           fi
+          echo "has_token=true" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.token_check.outputs.has_token == 'true'
         with:
           fetch-depth: 0
           token: ${{ secrets.PINACT_TOKEN }}
 
       - name: Install pinact
+        if: steps.token_check.outputs.has_token == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -65,11 +74,13 @@ jobs:
           pinact --version
 
       - name: Pin and update action versions
+        if: steps.token_check.outputs.has_token == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: pinact run -u
 
       - name: Create or update pull request
+        if: steps.token_check.outputs.has_token == 'true'
         env:
           GH_TOKEN: ${{ secrets.PINACT_TOKEN }}
         run: |
