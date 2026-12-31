@@ -49,7 +49,7 @@ class AssetResolver:
     )
     OPTIONAL_BUILD_FLAVORS = r"sqlite|cgo|nocgo"
     ARCHIVE_SUFFIX = re.compile(
-        r"(?i)(?:\.tar\.(?:gz|bz2|xz|zst)|\.(?:tar|tgz|tbz2|txz|zip|gz|bz2|xz|zst))$"
+        r"(?i)(?:\.tar\.(?:gz|bz2|xz|zst)|\.(?:tar|tgz|tbz2|txz|tzst|zip|gz|bz2|xz|zst))$"
     )
     FORMAT_PREFERENCE_ORDER = (
         ".tar.gz",
@@ -59,13 +59,14 @@ class AssetResolver:
         ".txz",
         ".tar.bz2",
         ".tbz2",
+        ".tar.zst",
+        ".tzst",
         ".tar",
         ".gz",
         ".bz2",
         ".xz",
-        "",
-        ".tar.zst",
         ".zst",
+        "",
     )
 
     VARIANT_SUFFIX = re.compile(
@@ -108,10 +109,16 @@ class AssetResolver:
     }
 
     MISC_REGEX_MAP = {
-        "packages": r"(\.deb|\.rpm|\.pkg|\.apk|\.[Aa]ppImage|\.snap)",
-        "checksums/signatures": r"(\.(?:sig|gpgsig)$|\.text$|\.txt$|[Cc]hecksums|sha256|sha512|\.sha1$|\.md5$)",
+        "packages": r"(\.deb|\.rpm|\.pkg|\.apk|\.[Aa]ppImage|\.snap|\.flatpak)",
+        "checksums/signatures": (
+            r"(\.(?:sig|gpgsig|minisig|sigstore|bundle|att)$|\.sigstore\.json$"
+            r"|\.text$|\.txt$|[Cc]hecksums|sha256|sha384|sha512|b2sums|\.b2$|\.sha1$|\.md5$)"
+        ),
         "certificates": r"(\.pub$|\.pem$|\.crt$|\.asc$|pivkey|pkcs11key)",
-        "metadata": r"(\.json$|\.sbom$|\.blockmap$)",
+        "metadata": (
+            r"(\.intoto\.jsonl$|\.jsonl$|\.json$"
+            r"|\.sbom(?:\.[a-z0-9]+)?$|\.spdx(?:\.[a-z0-9]+)?$|\.cdx(?:\.[a-z0-9]+)?$|\.blockmap$)"
+        ),
     }
 
     class AssetResolverError(Exception):
@@ -127,6 +134,7 @@ class AssetResolver:
         browser_download_url: str
         label: str | None = None
         size: int
+        digest: str | None = None
 
     @classmethod
     def _get_release_dict(cls, repo: str, tag: str) -> dict[str, Any]:

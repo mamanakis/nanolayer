@@ -128,6 +128,18 @@ def test_dnf_installer_supports_tdnf_and_yum_without_weak_deps_flag(
     DnfInstaller.install(["jq"])
     assert invoked == ["tdnf install -y jq", "tdnf clean all"]
 
+    invoked.clear()
+    monkeypatch.setattr(
+        dnf_mod.shutil,
+        "which",
+        lambda cmd: "/usr/bin/dnf5" if cmd == "dnf5" else None,
+    )
+    DnfInstaller.install(["jq"])
+    assert invoked == [
+        "dnf5 install -y --setopt=install_weak_deps=0 jq",
+        "dnf5 clean all",
+    ]
+
 
 def test_dnf_installer_rejects_flag_like_package_name(
     monkeypatch: pytest.MonkeyPatch,

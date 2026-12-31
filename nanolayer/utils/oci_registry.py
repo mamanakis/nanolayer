@@ -44,7 +44,10 @@ class OCIRegistry:
         path: str
         _id: str = PrivateAttr(default="")
 
-    WWW_AUTHENTICATE_REGEX = r'.*www-authenticate:\s+bearer\s+realm="([\w:/\.\-]+)",\s*service="([\w:/\.\-]+)",\s*scope="([\w:/\.\-,]+)".*'
+    BEARER_CHALLENGE_REGEX = re.compile(
+        r"^(?:www-authenticate:\s*)?bearer\s+(.+)$", re.IGNORECASE
+    )
+    AUTH_PARAM_REGEX = re.compile(r'([A-Za-z_][A-Za-z0-9_-]*)="([^"]*)"')
 
     @staticmethod
     def parse_oci(oci_input: str) -> "OCIRegistry.ParsedOCIRef":
@@ -55,14 +58,23 @@ class OCIRegistry:
         oci_input = oci_input.replace("http://", "")
         oci_input = oci_input.replace("https://", "")
 
-        index_of_last_colon = oci_input.rfind(":")
-
-        if index_of_last_colon == -1 or index_of_last_colon < oci_input.index("/"):
-            resource = oci_input
-            version = "latest"
+        if "@" in oci_input:
+            resource_part, version = oci_input.split("@", 1)
+            slash_idx = resource_part.find("/")
+            colon_idx = resource_part.rfind(":")
+            if colon_idx != -1 and (slash_idx == -1 or colon_idx > slash_idx):
+                resource = resource_part[:colon_idx]
+            else:
+                resource = resource_part
         else:
-            resource = oci_input[:index_of_last_colon]
-            version = oci_input[index_of_last_colon + 1 :]
+            index_of_last_colon = oci_input.rfind(":")
+
+            if index_of_last_colon == -1 or index_of_last_colon < oci_input.index("/"):
+                resource = oci_input
+                version = "latest"
+            else:
+                resource = oci_input[:index_of_last_colon]
+                version = oci_input[index_of_last_colon + 1 :]
 
         split_on_slash = resource.split("/")
 
@@ -96,12 +108,19 @@ class OCIRegistry:
             ]
 
         for line in response_headers:
-            result = re.match(OCIRegistry.WWW_AUTHENTICATE_REGEX, line, re.IGNORECASE)
-            if result is None:
+            challenge = OCIRegistry.BEARER_CHALLENGE_REGEX.match(line.strip())
+            if challenge is None:
                 continue
-            return OCIRegistry.WWWAthenticate(
-                realm=result.group(1), service=result.group(2), scope=result.group(3)
-            )
+            params = {
+                m.group(1).lower(): m.group(2)
+                for m in OCIRegistry.AUTH_PARAM_REGEX.finditer(challenge.group(1))
+            }
+            if "realm" in params:
+                return OCIRegistry.WWWAthenticate(
+                    realm=params["realm"],
+                    service=params.get("service", ""),
+                    scope=params.get("scope", ""),
+                )
         raise ValueError(
             f"failed to parse www-authenticate from the given string: {str(response_headers)}"
         )
@@ -110,12 +129,25 @@ class OCIRegistry:
     def _generate_token(raw_response_header: str) -> str:
         www_authenticate = OCIRegistry._parse_www_authenticate(raw_response_header)
 
-        token_request_link = f"{www_authenticate.realm}?service={www_authenticate.service}&scope={www_authenticate.scope}"
+        query_parts: list[str] = []
+        if www_authenticate.service:
+            query_parts.append(f"service={www_authenticate.service}")
+        if www_authenticate.scope:
+            query_parts.append(f"scope={www_authenticate.scope}")
+        separator = "&" if "?" in www_authenticate.realm else "?"
+        token_request_link = (
+            f"{www_authenticate.realm}{separator}{'&'.join(query_parts)}"
+            if query_parts
+            else www_authenticate.realm
+        )
         if not token_request_link.startswith(("http://", "https://")):
             raise ValueError("only http/https links are permitted")
 
         with urlopen_with_retry(token_request_link) as response:
-            token = json.loads(response.read())["token"]
+            payload = json.loads(response.read())
+            token = payload.get("token") or payload.get("access_token")
+            if not token:
+                raise ValueError("OCI token response missing 'token'")
         return str(token)
 
     @staticmethod
@@ -190,7 +222,15 @@ class OCIRegistry:
         with OCIRegistry._attempt_request(
             url, headers=OCIRegistry.ACCEPT_HEADER
         ) as response:
-            return json.loads(response.read().decode())
+            raw_manifest = response.read()
+        if parsed_oci.version.startswith("sha256:"):
+            calculated_digest = f"sha256:{hashlib.sha256(raw_manifest).hexdigest()}"
+            if calculated_digest != parsed_oci.version.lower():
+                raise OCIRegistry.HashException(
+                    f"bad calculated manifest digest: {calculated_digest} "
+                    f"(expected {parsed_oci.version})"
+                )
+        return json.loads(raw_manifest.decode("utf-8"))
 
     @staticmethod
     def get_blob(oci_input: str, digest: str) -> bytes:

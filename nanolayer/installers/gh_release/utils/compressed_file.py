@@ -4,10 +4,56 @@ Credit: adapted from https://stackoverflow.com/a/13045892
 
 import bz2
 import gzip
+import importlib
+import io
 import lzma
+import shutil
+import subprocess
 import zipfile
 from pathlib import Path
 from typing import Any
+
+try:
+    from compression import zstd as _stdlib_zstd
+except ImportError:
+    _stdlib_zstd = None
+
+ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
+
+
+def _decompress_zstd_bytes(raw_bytes: bytes) -> bytes:
+    if _stdlib_zstd is not None:
+        return bytes(_stdlib_zstd.decompress(raw_bytes))
+
+    for mod_name in ("backports.zstd", "zstandard"):
+        try:
+            mod = importlib.import_module(mod_name)
+        except ImportError:
+            continue
+        if hasattr(mod, "decompress"):
+            return bytes(mod.decompress(raw_bytes))
+        if hasattr(mod, "ZstdDecompressor"):
+            decompressor = mod.ZstdDecompressor()
+            with decompressor.stream_reader(io.BytesIO(raw_bytes)) as reader:
+                return bytes(reader.read())
+
+    zstd_bin = shutil.which("zstd")
+    if zstd_bin is not None:
+        proc = subprocess.run(
+            [zstd_bin, "-dc"],
+            input=raw_bytes,
+            capture_output=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            stderr = proc.stderr.decode("utf-8", errors="replace").strip()
+            raise ValueError(f"zstd decompression failed: {stderr or proc.returncode}")
+        return proc.stdout
+
+    raise ZSTFile.BackendUnavailableError(
+        "Zstandard (.zst) decompression requires Python 3.14+, the 'zstandard' "
+        "package, or the 'zstd' CLI in PATH."
+    )
 
 
 class CompressedFile:
@@ -74,10 +120,23 @@ class XZFile(CompressedFile):
         return lzma.LZMAFile(self.f)
 
 
+class ZSTFile(CompressedFile):
+    class BackendUnavailableError(RuntimeError):
+        """Raised when no Zstandard decompression backend is available."""
+
+    magic = ZSTD_MAGIC
+    file_type = "zst"
+    mime_type = "compressed/zst"
+
+    def open(self) -> io.BytesIO:
+        raw_bytes = Path(self.f).read_bytes()
+        return io.BytesIO(_decompress_zstd_bytes(raw_bytes))
+
+
 def get_compressed_file(filename: str | Path) -> CompressedFile | None:
     with open(filename, "rb") as f:
         start_of_file = f.read(1024)
-        for cls in (ZIPFile, BZ2File, GZFile, XZFile):
+        for cls in (ZIPFile, BZ2File, GZFile, XZFile, ZSTFile):
             if cls.is_magic(start_of_file):
                 return cls(filename)
 

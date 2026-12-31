@@ -296,3 +296,53 @@ def test_oci_registry_only_refreshes_token_on_401_and_closes_responses(
     assert OCIRegistry.ACCEPT_HEADER == accept_before
     assert len(responses) == 2
     assert all(r.closed for r in responses)
+
+
+def test_oci_registry_supports_digest_refs_and_reordered_bearer_params(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pytest.importorskip("pydantic")
+    import hashlib
+
+    from nanolayer.utils import oci_registry as oci_mod
+    from nanolayer.utils.oci_registry import OCIRegistry
+
+    challenge = OCIRegistry._parse_www_authenticate(
+        {
+            "WWW-Authenticate": (
+                'Bearer scope="repository:devcontainers/features/go:pull", '
+                'charset="UTF-8", service="ghcr.io", '
+                'realm="https://ghcr.io/token"'
+            )
+        }
+    )
+    assert challenge.realm == "https://ghcr.io/token"
+    assert challenge.service == "ghcr.io"
+    assert challenge.scope == "repository:devcontainers/features/go:pull"
+
+    minimal_challenge = OCIRegistry._parse_www_authenticate(
+        'WWW-Authenticate: Bearer realm="https://registry.example.io/auth"'
+    )
+    assert minimal_challenge.realm == "https://registry.example.io/auth"
+    assert minimal_challenge.service == ""
+    assert minimal_challenge.scope == ""
+
+    manifest_bytes = json.dumps({"layers": [{"digest": "sha256:abc"}]}).encode("utf-8")
+    digest = f"sha256:{hashlib.sha256(manifest_bytes).hexdigest()}"
+    ref = f"ghcr.io/devcontainers/features/go:1.2.0@{digest}"
+
+    parsed = OCIRegistry.parse_oci(ref)
+    assert parsed.registry == "ghcr.io"
+    assert parsed.path == "devcontainers/features/go"
+    assert parsed.version == digest
+
+    monkeypatch.setattr(
+        oci_mod.OCIRegistry,
+        "_attempt_request",
+        staticmethod(lambda url, headers=None: _DummyResponse(manifest_bytes)),
+    )
+    assert OCIRegistry.get_manifest(ref) == {"layers": [{"digest": "sha256:abc"}]}
+
+    bad_ref = "ghcr.io/devcontainers/features/go@sha256:" + ("0" * 64)
+    with pytest.raises(OCIRegistry.HashException, match="manifest digest"):
+        OCIRegistry.get_manifest(bad_ref)

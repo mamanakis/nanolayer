@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 import logging
 import os
 import platform
@@ -60,6 +62,32 @@ class GHReleaseInstaller:
 
         with open(target, "wb") as f:
             f.write(cls._get_asset(url))
+
+    @classmethod
+    def _verify_asset_digest(
+        cls, asset_path: Path, expected_digest: str | None, asset_name: str
+    ) -> None:
+        if not expected_digest:
+            return
+        algo, sep, expected_hex = expected_digest.strip().partition(":")
+        if not sep or algo.lower() != "sha256":
+            logger.debug(
+                "Skipping unsupported digest format %r for %s",
+                expected_digest,
+                asset_name,
+            )
+            return
+        expected_hex = expected_hex.strip().lower()
+        hasher = hashlib.sha256()
+        with open(asset_path, "rb") as f:
+            for chunk in iter(lambda: f.read(65536), b""):
+                hasher.update(chunk)
+        actual_hex = hasher.hexdigest().lower()
+        if not hmac.compare_digest(actual_hex, expected_hex):
+            raise cls.GHReleaseInstallerError(
+                f"SHA-256 digest mismatch for {asset_name!r}: "
+                f"expected sha256:{expected_hex}, got sha256:{actual_hex}"
+            )
 
     @classmethod
     def _resolve_and_validate_dir(
@@ -180,6 +208,11 @@ class GHReleaseInstaller:
             temp_extraction_path = tempdir_path.joinpath("temp_extraction")
             cls._download_asset(
                 url=resolved_asset.browser_download_url, target=temp_asset_path
+            )
+            cls._verify_asset_digest(
+                temp_asset_path,
+                getattr(resolved_asset, "digest", None),
+                resolved_asset.name,
             )
             if not Archive.is_archive(str(temp_asset_path)):
                 if len(binary_names) > 1:

@@ -32,6 +32,7 @@ class ProcFile:
 
 class LinuxInformationDesk:
     OS_RELEASE_PATH = "/etc/os-release"
+    FALLBACK_OS_RELEASE_PATH: Optional[str] = "/usr/lib/os-release"
 
     class Bitness(Enum):
         B32BIT = "32bit"
@@ -108,9 +109,19 @@ class LinuxInformationDesk:
         arch = "arch"
 
     @classmethod
+    def _resolve_os_release_path(cls) -> str:
+        if os.path.exists(cls.OS_RELEASE_PATH):
+            return cls.OS_RELEASE_PATH
+        if cls.FALLBACK_OS_RELEASE_PATH and os.path.exists(
+            cls.FALLBACK_OS_RELEASE_PATH
+        ):
+            return cls.FALLBACK_OS_RELEASE_PATH
+        return cls.OS_RELEASE_PATH
+
+    @classmethod
     def _get_release_id_str(cls, id_like: bool = False) -> str:
         # Reading OS metadata does not require elevated privileges.
-        parsed_os_release = EnvFile.parse(cls.OS_RELEASE_PATH)
+        parsed_os_release = EnvFile.parse(cls._resolve_os_release_path())
 
         if id_like:
             os_release_id = parsed_os_release.get("ID_LIKE", "").strip()
@@ -139,19 +150,19 @@ class LinuxInformationDesk:
 
         if "ubuntu" in tokens:
             return cls.LinuxReleaseID.ubuntu
-        if "debian" in tokens:
+        if tokens & {"debian", "kali", "devuan"}:
             return cls.LinuxReleaseID.debian
         if "alpine" in tokens:
             return cls.LinuxReleaseID.alpine
         if "wolfi" in tokens or "chainguard" in tokens:
             return cls.LinuxReleaseID.wolfi
-        if "fedora" in tokens:
+        if tokens & {"fedora", "nobara"}:
             return cls.LinuxReleaseID.fedora
         if any(t == "opensuse" or t.startswith("opensuse-") for t in tokens):
             return cls.LinuxReleaseID.opensuse
-        if "sles" in tokens or "suse" in tokens:
+        if tokens & {"sles", "suse", "sle-micro", "sl-micro"}:
             return cls.LinuxReleaseID.sles
-        if "rhel" in tokens or "centos" in tokens:
+        if tokens & {"rhel", "centos", "almalinux", "rocky", "ol"}:
             return cls.LinuxReleaseID.rhel
         if "amzn" in tokens:
             return cls.LinuxReleaseID.amzn
@@ -165,7 +176,7 @@ class LinuxInformationDesk:
             return cls.LinuxReleaseID.raspbian
         if "manjaro" in tokens:
             return cls.LinuxReleaseID.manjaro
-        if "arch" in tokens or "archlinux" in tokens:
+        if tokens & {"arch", "archlinux", "cachyos", "endeavouros", "artix"}:
             return cls.LinuxReleaseID.arch
         return None
 

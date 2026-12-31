@@ -188,6 +188,49 @@ def test_oci_feature_installer_writes_profile_env_and_invokes_entrypoint(
     assert "export SAMPLE_ENV=sample_val" in profile_script.read_text(encoding="utf-8")
 
 
+def test_oci_feature_handles_omitted_defaults_and_escapes_shell_metacharacters(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    feature_meta = Feature.model_validate(
+        {
+            "id": "drift-feature",
+            "version": "2.0.0",
+            "options": {
+                "flag_without_default": {"type": "boolean"},
+                "str_without_default": {"type": "string"},
+                "enum_null_default": {
+                    "type": "string",
+                    "enum": ["a", "b"],
+                    "default": None,
+                },
+            },
+            "containerEnv": {
+                "SIMPLE_VAR": "/usr/local/bin",
+                "SPACED_VAR": "hello world $HOME",
+            },
+        }
+    )
+
+    resolved = OCIFeatureInstaller._resolve_options(feature_meta, options={})
+    assert resolved == {
+        "flag_without_default": False,
+        "str_without_default": "",
+        "enum_null_default": "",
+    }
+
+    escaped = OCIFeatureInstaller._escape_quotes('a\\b "quoted" $VAR `id`')
+    assert escaped == 'a\\\\b \\"quoted\\" \\$VAR \\`id\\`'
+
+    profile_dir = tmp_path / "profile.d"
+    monkeypatch.setattr(OCIFeatureInstaller, "_PROFILE_DIR", str(profile_dir))
+    OCIFeatureInstaller._set_envs(feature_meta)
+    profile_text = (profile_dir / "nanolayer-drift-feature.sh").read_text(
+        encoding="utf-8"
+    )
+    assert "export SIMPLE_VAR=/usr/local/bin" in profile_text
+    assert f"export SPACED_VAR={shlex.quote('hello world $HOME')}" in profile_text
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize(
     ("image", "docker_platform"),

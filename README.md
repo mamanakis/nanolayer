@@ -50,7 +50,7 @@ Layer size: **~1.6 MB**
 
 ### 1. GitHub Releases (`gh-release`)
 
-Automatically resolves the latest (or specified) release tag, selects the matching Linux architecture/libc asset, extracts archives or compressed binaries (`.gz`, `.bz2`, `.xz`, `.zip`), and installs executables to `/usr/local/bin` (and multi-file libraries to `/usr/local/lib`):
+Automatically resolves the latest (or specified) release tag, selects the matching Linux architecture/libc asset, verifies GitHub `sha256:` asset digests when published, extracts archives or compressed binaries (`.gz`, `.bz2`, `.xz`, `.zst`, `.tar.zst`, `.zip`), and installs executables to `/usr/local/bin` (and multi-file libraries to `/usr/local/lib`):
 
 ```shell
 # Install a single binary from the latest stable GitHub release
@@ -102,7 +102,7 @@ of compatibility or static linking. Selection uses filenames, not an ELF or
 archive-content compatibility check.
 
 On format-only ties for the same target stem, `.tar.gz`/`.tgz` is preferred,
-followed by `.zip`, `.tar.xz`/`.txz`, and `.tar.bz2`/`.tbz2`. Variants (for
+followed by `.zip`, `.tar.xz`/`.txz`, `.tar.bz2`/`.tbz2`, and `.tar.zst`/`.tzst`. Variants (for
 example baseline, profiling, or FIPS) are not ranked. If multiple variants
 survive, use `--asset-regex` to name the intended asset. Multiple executable names in one command must come
 from a single archive; nanolayer checks the archive for those members. If
@@ -139,7 +139,7 @@ Key options:
 
 ### 4. RHEL / Fedora / RPM Packages (`dnf`)
 
-Installs packages cleanly on RHEL/Fedora-like Linux distributions (RHEL, Fedora, CentOS, Rocky Linux, AlmaLinux, Amazon Linux, Azure Linux / Mariner, Photon OS, Universal Blue, etc.). Automatically selects the available package manager (`dnf`, `microdnf`, `tdnf`, or `yum`), disables weak dependencies (`--setopt=install_weak_deps=0` on `dnf` and `microdnf`), and cleans caches via `<pkg_manager> clean all`:
+Installs packages cleanly on RHEL/Fedora-like Linux distributions (RHEL, Fedora, CentOS, Rocky Linux, AlmaLinux, Oracle Linux, Amazon Linux, Azure Linux / Mariner, Photon OS, Universal Blue, etc.). Automatically selects the available package manager (`dnf`, `dnf5`, `microdnf`, `tdnf`, or `yum`), disables weak dependencies (`--setopt=install_weak_deps=0` on `dnf`, `dnf5`, and `microdnf`), and cleans caches via `<pkg_manager> clean all`:
 
 ```shell
 nanolayer install dnf jq,curl

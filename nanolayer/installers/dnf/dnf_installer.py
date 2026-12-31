@@ -26,11 +26,11 @@ class DnfInstaller:
 
     @staticmethod
     def _resolve_package_manager() -> str:
-        for cmd in ("dnf", "microdnf", "tdnf", "yum"):
+        for cmd in ("dnf", "dnf5", "microdnf", "tdnf", "yum"):
             if shutil.which(cmd) is not None:
                 return cmd
         raise FileNotFoundError(
-            "None of 'dnf', 'microdnf', 'tdnf', or 'yum' was found in PATH"
+            "None of 'dnf', 'dnf5', 'microdnf', 'tdnf', or 'yum' was found in PATH"
         )
 
     @classmethod
@@ -55,7 +55,7 @@ class DnfInstaller:
         pkg_manager = cls._resolve_package_manager()
         weak_deps_flag = (
             " --setopt=install_weak_deps=0"
-            if not install_weak_deps and pkg_manager in ("dnf", "microdnf")
+            if not install_weak_deps and pkg_manager in ("dnf", "dnf5", "microdnf")
             else ""
         )
         package_args = shlex.join(cleaned_packages)

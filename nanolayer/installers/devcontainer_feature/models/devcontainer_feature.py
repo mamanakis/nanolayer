@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from enum import Enum
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, RootModel, model_validator
 
@@ -12,17 +12,17 @@ logger = logging.getLogger(__name__)
 class FeatureOptionItem(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    default: bool = Field(
-        ...,
+    default: Optional[bool] = Field(
+        False,
         description="Default value if the user omits this option from their configuration.",
     )
     description: Optional[str] = Field(
         None,
         description="A description of the option displayed to the user by a supporting tool.",
     )
-    type: str = Field(
+    type: Literal["boolean"] = Field(
         ...,
-        description="The type of the option. Can be 'boolean' or 'string'.  Options of type 'string' should use the 'enum' or 'proposals' property to provide a list of allowed values.",
+        description="The type of the option. Must be 'boolean' for boolean options.",
     )
 
 
@@ -50,8 +50,8 @@ class FeatureOptionItem1(BaseModel):
 class FeatureOptionItem2(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    default: str = Field(
-        ...,
+    default: Optional[str] = Field(
+        "",
         description="Default value if the user omits this option from their configuration.",
     )
     description: Optional[str] = Field(

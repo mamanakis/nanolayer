@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -164,6 +165,14 @@ class OCIFeatureInstaller:
 
         cls._set_envs(feature_obj)
 
+    _SIMPLE_ENV_VALUE_REGEX = re.compile(r"^[A-Za-z0-9_./:@+-]+$")
+
+    @classmethod
+    def _format_profile_export(cls, env_name: str, env_value: str) -> str:
+        if cls._SIMPLE_ENV_VALUE_REGEX.match(env_value):
+            return f"export {env_name}={env_value}"
+        return f"export {env_name}={quote(env_value)}"
+
     @classmethod
     def _set_envs(cls, feature: Feature) -> None:
         if feature.containerEnv is None and feature.entrypoint is None:
@@ -178,25 +187,30 @@ class OCIFeatureInstaller:
         if not feature_profile_file.exists():
             feature_profile_file.touch()
 
-        with open(feature_profile_file, "r") as f:
+        with open(feature_profile_file, "r", encoding="utf-8") as f:
             current_content = f.read()
 
         modified = False
 
         if feature.containerEnv is not None:
             for env_name, env_value in feature.containerEnv.items():
-                statement = f"export {env_name}={env_value}"
+                statement = cls._format_profile_export(env_name, env_value)
                 if statement not in current_content:
                     current_content += f"\n{statement}"
                     modified = True
 
         if modified:
-            with open(feature_profile_file, "w") as f:
+            with open(feature_profile_file, "w", encoding="utf-8") as f:
                 f.write(current_content)
 
     @classmethod
     def _escape_quotes(cls, value: str) -> str:
-        return value.replace('"', '\\"')
+        return (
+            value.replace("\\", "\\\\")
+            .replace('"', '\\"')
+            .replace("$", "\\$")
+            .replace("`", "\\`")
+        )
 
     @classmethod
     def _resolve_options(
@@ -208,7 +222,12 @@ class OCIFeatureInstaller:
         for option_name, option_obj in options_definitions.items():
             if (option_name not in resolved) or (resolved[option_name] == ""):
                 default_val = option_obj.root.default
-                resolved[option_name] = "" if default_val is None else default_val
+                if default_val is None:
+                    resolved[option_name] = (
+                        False if option_obj.root.type == "boolean" else ""
+                    )
+                else:
+                    resolved[option_name] = default_val
         return resolved
 
     @classmethod
