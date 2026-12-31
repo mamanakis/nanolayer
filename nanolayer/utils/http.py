@@ -4,6 +4,7 @@ import logging
 import math
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
@@ -49,6 +50,23 @@ def _retry_delay(
     return backoff_seconds * (2**attempt)
 
 
+def _validate_http_url(url: str) -> None:
+    if not url.startswith(("http://", "https://")):
+        raise ValueError("only http/https links are permitted")
+    parsed = urllib.parse.urlsplit(url)
+    hostname = parsed.hostname
+    if not hostname:
+        raise ValueError(f"invalid URL {url!r}: missing hostname")
+    if hostname.startswith(".") or ".." in hostname:
+        raise ValueError(f"invalid URL {url!r}: malformed hostname {hostname!r}")
+    try:
+        hostname.encode("idna")
+    except UnicodeError as exc:
+        raise ValueError(
+            f"invalid URL {url!r}: invalid hostname {hostname!r} ({exc})"
+        ) from exc
+
+
 def urlopen_with_retry(
     url_or_request: str | urllib.request.Request,
     *,
@@ -61,12 +79,15 @@ def urlopen_with_retry(
         if isinstance(url_or_request, urllib.request.Request)
         else url_or_request
     )
-    if not url.startswith(("http://", "https://")):
-        raise ValueError("only http/https links are permitted")
+    _validate_http_url(url)
 
     for attempt in range(max_retries + 1):
         try:
             return urllib.request.urlopen(url_or_request, timeout=timeout)  # nosec
+        except UnicodeError as exc:
+            raise ValueError(
+                f"invalid URL or redirect target for {url!r}: {exc}"
+            ) from exc
         except urllib.error.HTTPError as exc:
             if not _is_retryable_http_error(exc) or attempt == max_retries:
                 raise

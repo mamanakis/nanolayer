@@ -106,7 +106,7 @@ def apt_install_session(
 ) -> Iterator[AptInstallSession]:
     with tempfile.TemporaryDirectory() as tempdir:
         backup: Path | None = None
-        if preserve_apt_list:
+        if preserve_apt_list and Path(APT_LISTS_DIR).exists():
             # Do not attempt a restore unless the backup completed successfully.
             Invoker.invoke(f"cp -p -R {APT_LISTS_DIR} {shlex.quote(tempdir)}")
             backup = Path(tempdir) / "lists"
