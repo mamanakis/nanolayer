@@ -20,9 +20,9 @@ class AssetResolver:
     ARCH_REGEX_MAP = {
         LinuxInformationDesk.Architecture.ARMV5: r"armv5(?:te)?",
         LinuxInformationDesk.Architecture.ARMV6: r"armv6(?:hf|l)?",
-        LinuxInformationDesk.Architecture.ARMV7: r"armv7(?:hf|l)?",
+        LinuxInformationDesk.Architecture.ARMV7: r"armv7(?:hf|l)?|thumbv7(?:neon)?",
         LinuxInformationDesk.Architecture.ARMHF: r"armhf",
-        LinuxInformationDesk.Architecture.I386: r"i?386|x86[_-]32|x86(?![_-]64)",
+        LinuxInformationDesk.Architecture.I386: r"i?[345]86|x86[_-]32",
         LinuxInformationDesk.Architecture.I686: r"i?686",
         LinuxInformationDesk.Architecture.ARM32: r"arm32|armel|armeb|armv8l",
         LinuxInformationDesk.Architecture.ARM64: r"arm[_-]?64|aarch[_-]?64",
@@ -30,13 +30,21 @@ class AssetResolver:
         LinuxInformationDesk.Architecture.PPC64: r"ppc|ppc(?:le)?[_-]?64(?:le)?|powerpc(?:64)?(?:le)?",
         LinuxInformationDesk.Architecture.RISCV64: r"riscv(?:64(?:gc)?)?",
         LinuxInformationDesk.Architecture.LOONGARCH64: r"loongarch64|loong64",
-        LinuxInformationDesk.Architecture.MIPS: r"mips(?:64)?(?:el)?",
-        LinuxInformationDesk.Architecture.SPARC: r"sparc(?:64)?",
-        LinuxInformationDesk.Architecture.x86_64: r"amd64|x64|x86[_-]64",
+        LinuxInformationDesk.Architecture.MIPS: r"mips(?:isa)?(?:32|64)?(?:r\d+)?(?:el)?",
+        LinuxInformationDesk.Architecture.SPARC: r"sparc(?:64|v9)?",
+        LinuxInformationDesk.Architecture.x86_64: r"amd64|x64|x86[_-]64h?",
     }
+    BARE_X86 = r"x86(?![_-](?:32|64))"
+    COMPOUND_PLATFORM_ARCH_REGEX = re.compile(
+        r"(?<![a-z0-9])"
+        r"(linux|darwin|mac(?:os)?|osx|windows|win|freebsd|netbsd|openbsd|dragonfly|solaris|illumos)"
+        r"(amd64|x86[_-]?64|x64|arm64|aarch64|armv[567](?:hf|l)?|armhf|armel|arm|i?[3456]86|386|ppc64(?:le)?|s390x?|riscv64(?:gc)?|loong64|loongarch64)"
+        r"(?![a-z0-9])",
+        re.I,
+    )
     GENERIC_ARM = r"arm(?![_-]64)|(?:gnu|musl)?eabi(?:hf)?"
-    GLIBC = r"gnu(?:eabi(?:hf)?|abi64|abin32)?|glibc(?:\d+)?"
-    MUSL = r"musl(?:eabi(?:hf)?)?"
+    GLIBC = r"gnu(?:eabi(?:hf)?|abi64|abin32)?|glibc(?:\d+)?|manylinux(?:\d+|_\d+_\d+)?"
+    MUSL = r"musl(?:linux(?:_\d+_\d+)?|eabi(?:hf)?)?"
     ARCHIVE_SUFFIX = re.compile(
         r"(?i)(?:\.tar\.(?:gz|bz2|xz|zst)|\.(?:tar|tgz|tbz2|txz|zip|gz|bz2|xz|zst))$"
     )
@@ -60,6 +68,7 @@ class AssetResolver:
     VARIANT_SUFFIX = re.compile(
         r"(?i)[_.-](?:baseline|profile|profiling|fips|standard)(?=[_.-]|$)"
     )
+    STATIC_TOKEN = re.compile(r"(?i)(?:[_.-]static(?=[_.-]|$)|^static[_.-])")
 
     class PlatformType(Enum):
         WINDOWS = "WINDOWS"
@@ -83,9 +92,9 @@ class AssetResolver:
 
     PLATFORM_REGEX_MAP = {
         PlatformType.WINDOWS: r"windows|win(?:32|64)?|msi|msixbundle|exe",
-        PlatformType.LINUX: r"linux(?:32|64)?",
+        PlatformType.LINUX: r"(?:many|musl)?linux(?:32|64|1|2010|2014)?|manylinux_\d+_\d+|musllinux_\d+_\d+",
         PlatformType.ANDROID: r"android|androideabi",
-        PlatformType.OSX: r"mac[_-]?os|osx(?:32|64)?|darwin|dmg",
+        PlatformType.OSX: r"mac(?:[_-]?os)?|osx(?:32|64)?|darwin|dmg",
         PlatformType.IOS: r"ios",
         PlatformType.TVOS: r"tvos",
         PlatformType.MACCATALYST: r"maccatalyst",
@@ -93,14 +102,14 @@ class AssetResolver:
         PlatformType.SOLARIS: r"solaris|sunos",
         PlatformType.FREEBSD: r"freebsd",
         PlatformType.NETBSD: r"netbsd|openbsd|dragonfly",
-        PlatformType.WASI: r"wasi",
+        PlatformType.WASI: r"wasi(?:p\d+)?|wasm(?:32|64)?",
     }
 
     MISC_REGEX_MAP = {
-        "packages": r"(\.deb|\.rpm|\.pkg|\.apk|\.[Aa]ppImage|\.snap)",
-        "checksums/signatures": r"(\.(?:sig|gpgsig)$|\.text$|\.txt$|[Cc]hecksums|sha256|sha512|\.sha1$|\.md5$)",
+        "packages": r"\.(?:deb|rpm|pkg|apk|appimage|snap)$",
+        "checksums/signatures": r"(\.(?:sig|gpgsig|minisig)$|\.text$|\.txt$|[Cc]hecksums|sha256|sha512|\.sha1$|\.md5$)",
         "certificates": r"(\.pub$|\.pem$|\.crt$|\.asc$|pivkey|pkcs11key)",
-        "metadata": r"(\.json$|\.sbom$|\.blockmap$)",
+        "metadata": r"(\.json$|\.jsonl$|\.sbom$|\.spdx$|\.blockmap$)",
     }
 
     class AssetResolverError(Exception):
@@ -129,6 +138,11 @@ class AssetResolver:
                 raise cls.NoReleaseError(
                     f"no release exists for repo:{repo} and tag: {tag}"
                 ) from e
+            if e.code in (403, 429):
+                raise cls.AssetResolverError(
+                    f"GitHub API rate limit or access denied (HTTP {e.code}) "
+                    f"fetching release {tag!r} for {repo}; set GITHUB_TOKEN or GH_TOKEN"
+                ) from e
             raise
 
     @classmethod
@@ -148,18 +162,38 @@ class AssetResolver:
             cls.ReleaseAsset.model_validate(asset) for asset in release_dict["assets"]
         ]
 
-    @staticmethod
-    def _has_token(pattern: str, name: str) -> bool:
-        return re.search(rf"(?<![a-z0-9])(?:{pattern})(?![a-z0-9])", name, re.I) is not None
+    @classmethod
+    def _normalize_tokens(cls, name: str) -> str:
+        return cls.COMPOUND_PLATFORM_ARCH_REGEX.sub(r"\1-\2", name)
+
+    @classmethod
+    def _has_token(cls, pattern: str, name: str) -> bool:
+        normalized = cls._normalize_tokens(name)
+        return (
+            re.search(rf"(?<![a-z0-9])(?:{pattern})(?![a-z0-9])", normalized, re.I)
+            is not None
+        )
 
     @classmethod
     def _architectures(
-        cls, name: str
+        cls, name: str, *, bare_x86_is_64bit: bool = False
     ) -> set[LinuxInformationDesk.Architecture]:
         markers = {
             arch for arch, regex in cls.ARCH_REGEX_MAP.items()
             if cls._has_token(regex, name)
         }
+        if cls._has_token(cls.BARE_X86, name) and markers.isdisjoint({
+            LinuxInformationDesk.Architecture.I386,
+            LinuxInformationDesk.Architecture.x86_64,
+        }):
+            is_explicit_32bit = cls._has_token(
+                cls.BITNESS_REGEX_MAP[LinuxInformationDesk.Bitness.B32BIT] + "|linux32",
+                name,
+            )
+            if bare_x86_is_64bit and not is_explicit_32bit:
+                markers.add(LinuxInformationDesk.Architecture.x86_64)
+            else:
+                markers.add(LinuxInformationDesk.Architecture.I386)
         if cls._has_token(cls.GENERIC_ARM, name) and markers.isdisjoint({
             LinuxInformationDesk.Architecture.ARMV5,
             LinuxInformationDesk.Architecture.ARMV6,
@@ -211,6 +245,16 @@ class AssetResolver:
         target = f"Linux/{arch.value}/{bitness.value}/{distro_name}/{abi}"
         context = f"{repo} tag {release_version!r} on {target}"
         assets = cls._get_release_assets(repo, release_version, stable_only=stable_only)
+        # Upstreams like opengrep publish 64-bit Linux builds as '*_x86' with no
+        # '*_x86_64'/'*_amd64' sibling. Treat bare 'x86' as I386 only when an
+        # explicit 64-bit x86 asset exists in the release.
+        bare_x86_is_64bit = not any(
+            cls._has_token(
+                cls.ARCH_REGEX_MAP[LinuxInformationDesk.Architecture.x86_64],
+                asset.name,
+            )
+            for asset in assets
+        )
         if asset_regex is not None:
             regex = re.compile(asset_regex)
             assets = [asset for asset in assets if regex.search(asset.name)]
@@ -226,7 +270,7 @@ class AssetResolver:
             name = asset.name
             reason = None
             if filter_assets_by_architecture and (
-                cls._architectures(name) - {arch}
+                cls._architectures(name, bare_x86_is_64bit=bare_x86_is_64bit) - {arch}
             ):
                 reason = "incompatible architecture"
             elif filter_assets_by_platform and any(
@@ -294,7 +338,10 @@ class AssetResolver:
             assets = [asset for asset in assets if predicate(asset.name)] or assets
 
         if filter_assets_by_architecture:
-            prefer(lambda name: arch in cls._architectures(name))
+            prefer(
+                lambda name: arch
+                in cls._architectures(name, bare_x86_is_64bit=bare_x86_is_64bit)
+            )
         if filter_assets_by_platform:
             prefer(lambda name: cls._has_token(
                 cls.PLATFORM_REGEX_MAP[cls.PlatformType.LINUX], name
@@ -314,6 +361,16 @@ class AssetResolver:
                         return cls._has_token(expected, name)
 
                     prefer(_matches_distro)
+
+        if len(assets) > 1:
+            stems_before_static = {
+                cls.ARCHIVE_SUFFIX.sub("", asset.name) for asset in assets
+            }
+            if (
+                len({cls.STATIC_TOKEN.sub("", stem) for stem in stems_before_static})
+                == 1
+            ):
+                prefer(lambda name: cls._has_token("static", name))
 
         if len(assets) > 1:
             candidates = sorted(asset.name for asset in assets)

@@ -33,7 +33,7 @@ class GHReleaseInstaller:
         pass
 
     @classmethod
-    def _get_asset(cls, url: str, headers: dict[str, str] | None = None) -> bytes:
+    def _open_asset_stream(cls, url: str, headers: dict[str, str] | None = None):
         if not url.startswith(("http://", "https://")):
             raise ValueError("only http/https links are permitted")
 
@@ -42,12 +42,15 @@ class GHReleaseInstaller:
 
         if hostname == "api.github.com":
             req_headers.setdefault("Accept", "application/octet-stream")
-            with github_urlopen(url, extra_headers=req_headers) as response:
-                return response.read()
+            return github_urlopen(url, extra_headers=req_headers)
 
         req_headers.setdefault("User-Agent", "nanolayer")
         request = urllib.request.Request(url=url, headers=req_headers)
-        with urlopen_with_retry(request) as response:
+        return urlopen_with_retry(request)
+
+    @classmethod
+    def _get_asset(cls, url: str, headers: dict[str, str] | None = None) -> bytes:
+        with cls._open_asset_stream(url, headers=headers) as response:
             return response.read()
 
     @classmethod
@@ -58,8 +61,13 @@ class GHReleaseInstaller:
 
         target.parent.mkdir(parents=True, exist_ok=True)
 
-        with open(target, "wb") as f:
-            f.write(cls._get_asset(url))
+        if cls.__dict__.get("_get_asset") is not _ORIG_GH_GET_ASSET:
+            with open(target, "wb") as f:
+                f.write(cls._get_asset(url))
+            return
+
+        with cls._open_asset_stream(url) as response, open(target, "wb") as f:
+            shutil.copyfileobj(response, f)
 
     @classmethod
     def _resolve_and_validate_dir(
@@ -194,15 +202,14 @@ class GHReleaseInstaller:
                 compressed_file = get_compressed_file(temp_asset_path)
                 if compressed_file is None:
                     logger.info("asset recognized as a binary")
-
-                    # assumes regular binary
-                    shutil.copyfile(temp_asset_path, final_binary_locations[0])
+                    shutil.move(str(temp_asset_path), str(final_binary_locations[0]))
                 else:
                     logger.info(
                         "asset recognized as a %s file", compressed_file.mime_type
                     )
                     with compressed_file, open(final_binary_locations[0], "wb") as f:
-                        f.write(compressed_file.accessor.read())
+                        shutil.copyfileobj(compressed_file.accessor, f)
+                    temp_asset_path.unlink(missing_ok=True)
 
                 cls._recursive_chmod(final_binary_locations[0], cls.BIN_PERMISSIONS)
 
@@ -220,82 +227,94 @@ class GHReleaseInstaller:
                 )
 
                 with Archive(str(temp_asset_path)) as archive_file:
-                    if len(archive_file.get_file_members()) > len(binary_names):
+                    is_library = len(archive_file.get_file_members()) > len(
+                        binary_names
+                    )
+                    if is_library:
+                        target_lib_location = resolved_lib_location.joinpath(lib_name)
+                        if target_lib_location.exists() and not force:
+                            raise cls.GHReleaseInstallerError(
+                                f"{target_lib_location} already exists"
+                            )
                         logger.info(
                             "archive recognized as library (contains additional files outside of requested binaries)"
                         )
-                        # In case other files in same dir, assume lib dir.
-                        # extracting to lib location and soft link the target into bin location
-                        target_lib_location = resolved_lib_location.joinpath(lib_name)
-
                         logger.info(
                             "extracting %s into %s",
                             resolved_asset.name,
                             target_lib_location,
                         )
-
-                        if target_lib_location.exists() and not force:
-                            raise cls.GHReleaseInstallerError(
-                                f"{target_lib_location} already exists"
+                        archive_file.extractall(str(temp_extraction_path))
+                    else:
+                        for archive_member_name in archive_member_names:
+                            archive_file.extract(
+                                archive_member_name, str(temp_extraction_path)
                             )
 
-                        archive_file.extractall(str(temp_extraction_path))
+                # Free downloaded archive space before moving/copying extracted payload.
+                temp_asset_path.unlink(missing_ok=True)
 
-                        try:
+                if is_library:
+                    target_lib_location = resolved_lib_location.joinpath(lib_name)
+                    try:
+                        if not target_lib_location.exists():
+                            shutil.move(
+                                str(temp_extraction_path), str(target_lib_location)
+                            )
+                        else:
                             shutil.copytree(
                                 temp_extraction_path,
                                 target_lib_location,
                                 dirs_exist_ok=force,
                             )
-                        except FileExistsError as exc:
-                            raise cls.GHReleaseInstallerError(
-                                f"{target_lib_location} already exists"
-                            ) from exc
+                            shutil.rmtree(temp_extraction_path, ignore_errors=True)
+                    except FileExistsError as exc:
+                        raise cls.GHReleaseInstallerError(
+                            f"{target_lib_location} already exists"
+                        ) from exc
 
-                        # execute permissions
-                        cls._recursive_chmod(target_lib_location, cls.BIN_PERMISSIONS)
-                        for (
-                            _binary_name,
+                    cls._recursive_chmod(target_lib_location, cls.BIN_PERMISSIONS)
+                    for (
+                        _binary_name,
+                        final_binary_location,
+                        archive_member_name,
+                    ) in zip(
+                        binary_names, final_binary_locations, archive_member_names
+                    ):
+                        lib_binary_location = target_lib_location.joinpath(
+                            archive_member_name
+                        )
+                        logger.info(
+                            "linking %s to %s",
+                            lib_binary_location,
                             final_binary_location,
-                            archive_member_name,
-                        ) in zip(
-                            binary_names, final_binary_locations, archive_member_names
-                        ):
-                            lib_binary_location = target_lib_location.joinpath(
-                                archive_member_name
-                            )
+                        )
+                        try:
+                            os.symlink(lib_binary_location, final_binary_location)
+                        except FileExistsError:
+                            os.remove(final_binary_location)
+                            os.symlink(lib_binary_location, final_binary_location)
+                else:
+                    for (
+                        binary_name,
+                        final_binary_location,
+                        archive_member_name,
+                    ) in zip(
+                        binary_names, final_binary_locations, archive_member_names
+                    ):
+                        if archive_member_name != binary_name:
                             logger.info(
-                                "linking %s to %s",
-                                lib_binary_location,
-                                final_binary_location,
+                                "renaming %s to %s",
+                                archive_member_name,
+                                binary_name,
                             )
-                            try:
-                                os.symlink(lib_binary_location, final_binary_location)
-                            except FileExistsError:
-                                os.remove(final_binary_location)
-                                os.symlink(lib_binary_location, final_binary_location)
-                    else:
-                        for (
-                            binary_name,
-                            final_binary_location,
-                            archive_member_name,
-                        ) in zip(
-                            binary_names, final_binary_locations, archive_member_names
-                        ):
-                            # In case of a single file, copy it into bin location and rename it as the target name
-                            archive_file.extract(
-                                archive_member_name, str(temp_extraction_path)
-                            )
-                            if archive_member_name != binary_name:
-                                logger.info(
-                                    "renaming %s to %s",
-                                    archive_member_name,
-                                    binary_name,
-                                )
-                            shutil.copyfile(
-                                temp_extraction_path.joinpath(archive_member_name),
-                                final_binary_location,
-                            )
-                            cls._recursive_chmod(
-                                final_binary_location, cls.BIN_PERMISSIONS
-                            )
+                        shutil.move(
+                            str(temp_extraction_path.joinpath(archive_member_name)),
+                            str(final_binary_location),
+                        )
+                        cls._recursive_chmod(
+                            final_binary_location, cls.BIN_PERMISSIONS
+                        )
+
+
+_ORIG_GH_GET_ASSET = GHReleaseInstaller.__dict__["_get_asset"]

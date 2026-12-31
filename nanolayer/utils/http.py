@@ -1,3 +1,5 @@
+import datetime
+import email.utils
 import http.client
 import logging
 import time
@@ -13,6 +15,30 @@ MAX_RETRY_AFTER_SECONDS = 5.0
 RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
 
 
+def _is_rate_limit_403(exc: urllib.error.HTTPError) -> bool:
+    if exc.code != 403 or exc.headers is None:
+        return False
+    if exc.headers.get("Retry-After") is not None:
+        return True
+    return exc.headers.get("X-RateLimit-Remaining") == "0"
+
+
+def _parse_retry_after(value: str) -> float | None:
+    try:
+        parsed = float(value)
+        if parsed >= 0:
+            return parsed
+    except ValueError:
+        try:
+            dt = email.utils.parsedate_to_datetime(value)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=datetime.timezone.utc)
+            return max(0.0, dt.timestamp() - time.time())
+        except (TypeError, ValueError, OverflowError):
+            return None
+    return None
+
+
 def _retry_delay(
     attempt: int,
     backoff_seconds: float,
@@ -21,12 +47,17 @@ def _retry_delay(
     if isinstance(exc, urllib.error.HTTPError) and exc.headers is not None:
         retry_after = exc.headers.get("Retry-After")
         if retry_after is not None:
-            try:
-                parsed = float(retry_after)
-                if parsed >= 0:
-                    return min(parsed, MAX_RETRY_AFTER_SECONDS)
-            except ValueError:
-                pass
+            parsed = _parse_retry_after(retry_after)
+            if parsed is not None:
+                return min(parsed, MAX_RETRY_AFTER_SECONDS)
+        if exc.headers.get("X-RateLimit-Remaining") == "0":
+            reset_raw = exc.headers.get("X-RateLimit-Reset")
+            if reset_raw is not None:
+                try:
+                    wait = max(0.0, float(reset_raw) - time.time())
+                    return min(wait, MAX_RETRY_AFTER_SECONDS)
+                except ValueError:
+                    pass
     return backoff_seconds * (2**attempt)
 
 
@@ -49,7 +80,8 @@ def urlopen_with_retry(
         try:
             return urllib.request.urlopen(url_or_request, timeout=timeout)  # nosec
         except urllib.error.HTTPError as exc:
-            if exc.code not in RETRYABLE_STATUS_CODES or attempt == max_retries:
+            retryable = exc.code in RETRYABLE_STATUS_CODES or _is_rate_limit_403(exc)
+            if not retryable or attempt == max_retries:
                 raise
             delay = _retry_delay(attempt, backoff_seconds, exc)
             exc.close()

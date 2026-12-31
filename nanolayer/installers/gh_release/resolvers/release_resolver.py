@@ -18,6 +18,12 @@ class ReleaseResolver:
     class ReleaseResolverError(Exception):
         pass
 
+    class UpstreamNotFoundError(ReleaseResolverError):
+        pass
+
+    class NoReleasesFoundError(ReleaseResolverError):
+        pass
+
     GIT_VERSION_TAG_REGEX = r"(?:tags\/)([0-9A-Za-z+\-\_|.]+)\\?$"
     PRERELEASE_TAG_REGEX = re.compile(
         r"(?i)(?:(?:^|[-._])(?:alpha|beta|rc|pre|preview|dev|nightly|canary|snapshot)(?:[-._]?\d+)*"
@@ -64,6 +70,19 @@ class ReleaseResolver:
                     stringified_matches, release_tag_regex
                 )
             return stringified_matches
+        stderr = (response.stderr or "").strip()
+        if re.search(
+            r"repository .* not found|remote:\s*Repository not found", stderr, re.I
+        ):
+            raise cls.UpstreamNotFoundError(
+                f"Upstream repository not found (404): {repo}"
+            )
+        logger.debug(
+            "git ls-remote failed for %s (rc=%s): %s",
+            repo,
+            response.returncode,
+            stderr,
+        )
         return []
 
     @classmethod
@@ -122,22 +141,41 @@ class ReleaseResolver:
         release_tag_regex: Optional[str] = None,
         prerelease: bool = False,
     ) -> str:
-        with github_urlopen(
-            f"https://api.github.com/repos/{repo}/releases"
-        ) as response:
-            release_dicts = json.loads(response.read())
+        try:
+            with github_urlopen(
+                f"https://api.github.com/repos/{repo}/releases"
+            ) as response:
+                release_dicts = json.loads(response.read())
+        except HTTPError as e:
+            if e.code == 404:
+                raise cls.UpstreamNotFoundError(
+                    f"Upstream repository not found (HTTP 404): {repo}"
+                ) from e
+            if e.code in (403, 429):
+                raise cls.ReleaseResolverError(
+                    f"GitHub API rate limit or access denied (HTTP {e.code}) "
+                    f"for {repo}; set GITHUB_TOKEN or GH_TOKEN"
+                ) from e
+            raise
+
+        published = [
+            release for release in release_dicts if not release.get("draft", False)
+        ]
+        if not published:
+            raise cls.NoReleasesFoundError(
+                f"No GitHub Releases published for {repo} "
+                f"(tag regex: {release_tag_regex!r}); upstream may be release-less or archived"
+            )
 
         # Scope to the requested product before selecting its channel.
         candidates = [
-            release for release in release_dicts
-            if not release.get("draft", False)
-            and (
-                release_tag_regex is None
-                or re.match(release_tag_regex, release["tag_name"])
-            )
+            release
+            for release in published
+            if release_tag_regex is None
+            or re.match(release_tag_regex, release["tag_name"])
         ]
         if not candidates:
-            raise cls.ReleaseResolverError(
+            raise cls.NoReleasesFoundError(
                 f"No published release tags found "
                 f"for {repo} (tag regex: {release_tag_regex!r})"
             )
@@ -172,6 +210,11 @@ class ReleaseResolver:
         except HTTPError as e:
             if e.code == 404:
                 return False
+            if e.code in (403, 429):
+                raise cls.ReleaseResolverError(
+                    f"GitHub API rate limit or access denied (HTTP {e.code}) "
+                    f"for {repo}; set GITHUB_TOKEN or GH_TOKEN"
+                ) from e
             raise
 
     @classmethod
@@ -209,5 +252,6 @@ class ReleaseResolver:
                     return candidate
 
         raise cls.ReleaseResolverError(
-            f"Could not find a release for asked version: {asked_version}"
+            f"Could not find a release for {repo} asked version: {asked_version!r} "
+            f"(tag regex: {release_tag_regex!r})"
         )

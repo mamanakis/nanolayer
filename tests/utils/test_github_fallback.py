@@ -104,6 +104,25 @@ def test_github_urlopen_reraises_401_when_unauthenticated(
     assert calls == 1
 
 
+def test_github_urlopen_warns_when_unauthenticated(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.setattr(github_mod, "GITHUB_TOKEN_SECRET_PATHS", ())
+    monkeypatch.setattr(
+        github_mod,
+        "urlopen_with_retry",
+        lambda req, **_kw: _StaticResponse(b'{"ok": true}'),
+    )
+
+    with caplog.at_level("WARNING", logger="nanolayer.utils.github"):
+        with github_urlopen("https://api.github.com/repos/cli/cli/releases") as resp:
+            assert resp.read() == b'{"ok": true}'
+
+    assert any("Unauthenticated GitHub request" in m for m in caplog.messages)
+
+
 @pytest.mark.integration
 def test_github_urlopen_live_401_fallback_against_github_api(
     monkeypatch: pytest.MonkeyPatch,

@@ -480,3 +480,110 @@ def test_release_resolver_handles_date_versions_and_tag_regex(
         ).name
         == "bw-oss-linux-2024.12.0.zip"
     )
+
+
+def test_compact_platform_arch_tokens_resolve_cleanly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    akamai_assets = [
+        "akamai-v2.0.0-darwinamd64",
+        "akamai-v2.0.0-darwinarm64",
+        "akamai-v2.0.0-linux386",
+        "akamai-v2.0.0-linuxamd64",
+        "akamai-v2.0.0-linuxarm64",
+        "akamai-v2.0.0-windowsamd64.exe",
+    ]
+    _mock_env(monkeypatch, LinuxInformationDesk.Architecture.x86_64, akamai_assets)
+    assert (
+        AssetResolver.resolve("akamai/cli", "v2.0.0", ["akamai"]).name
+        == "akamai-v2.0.0-linuxamd64"
+    )
+
+    _mock_env(monkeypatch, LinuxInformationDesk.Architecture.ARM64, akamai_assets)
+    assert (
+        AssetResolver.resolve("akamai/cli", "v2.0.0", ["akamai"]).name
+        == "akamai-v2.0.0-linuxarm64"
+    )
+
+
+def test_bare_x86_treated_as_x86_64_only_without_explicit_64bit_sibling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    opengrep_assets = [
+        "opengrep_linux_arm64",
+        "opengrep_linux_x86",
+        "opengrep_manylinux_arm64",
+        "opengrep_manylinux_x86",
+        "opengrep_osx_arm64",
+        "opengrep_osx_x86",
+        "opengrep_windows_x86.exe",
+    ]
+    _mock_env(monkeypatch, LinuxInformationDesk.Architecture.x86_64, opengrep_assets)
+    assert (
+        AssetResolver.resolve("opengrep/opengrep", "v1.0.0", ["opengrep"]).name
+        == "opengrep_manylinux_x86"
+    )
+    assert (
+        AssetResolver.resolve(
+            "opengrep/opengrep",
+            "v1.0.0",
+            ["opengrep"],
+            asset_regex=r"^opengrep_linux_x86$",
+        ).name
+        == "opengrep_linux_x86"
+    )
+
+    # When an explicit x86_64/amd64 asset exists, bare x86 remains 32-bit I386.
+    mixed_assets = ["tool_linux_x86.tar.gz", "tool_linux_x86_64.tar.gz"]
+    _mock_env(monkeypatch, LinuxInformationDesk.Architecture.x86_64, mixed_assets)
+    assert (
+        AssetResolver.resolve("example/tool", "v1.0.0", ["tool"]).name
+        == "tool_linux_x86_64.tar.gz"
+    )
+    with pytest.raises(AssetResolver.AssetResolverError, match="incompatible architecture"):
+        AssetResolver.resolve(
+            "example/tool",
+            "v1.0.0",
+            ["tool"],
+            asset_regex=r"^tool_linux_x86\.tar\.gz$",
+        )
+
+
+def test_prefers_static_variant_and_supports_rust_tar_bz2(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    opa_assets = [
+        "opa_darwin_amd64",
+        "opa_darwin_arm64_static",
+        "opa_linux_amd64",
+        "opa_linux_amd64_static",
+        "opa_linux_arm64_static",
+        "opa_windows_amd64.exe",
+    ]
+    for distro in (
+        LinuxInformationDesk.LinuxReleaseID.debian,
+        LinuxInformationDesk.LinuxReleaseID.alpine,
+    ):
+        _mock_env(
+            monkeypatch,
+            LinuxInformationDesk.Architecture.x86_64,
+            opa_assets,
+            distro=distro,
+        )
+        assert (
+            AssetResolver.resolve("open-policy-agent/opa", "v1.0.0", ["opa"]).name
+            == "opa_linux_amd64_static"
+        )
+
+    goose_assets = [
+        "goose-aarch64-apple-darwin.tar.bz2",
+        "goose-aarch64-unknown-linux-gnu.tar.bz2",
+        "goose-x86_64-apple-darwin.tar.bz2",
+        "goose-x86_64-pc-windows-gnu.zip",
+        "goose-x86_64-unknown-linux-gnu.tar.bz2",
+    ]
+    _mock_env(monkeypatch, LinuxInformationDesk.Architecture.x86_64, goose_assets)
+    assert (
+        AssetResolver.resolve("block/goose", "v1.0.0", ["goose"]).name
+        == "goose-x86_64-unknown-linux-gnu.tar.bz2"
+    )

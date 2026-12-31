@@ -159,3 +159,41 @@ def test_latest_filters_tag_family_before_selecting_channel(monkeypatch, use_git
     assert ReleaseResolver.resolve(
         "latest", repo, family, use_github_api=use_github_api,
     ) == "cli-v1.0.0"
+
+
+def test_distinguishes_missing_upstream_from_releaseless_repo(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    @contextmanager
+    def _api_404(url: str):
+        raise HTTPError(url, 404, "Not Found", hdrs=Message(), fp=None)
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(release_resolver, "github_urlopen", _api_404)
+    with pytest.raises(
+        ReleaseResolver.UpstreamNotFoundError, match="Upstream repository not found"
+    ):
+        ReleaseResolver.get_latest_release_tag("deleted/repo")
+
+    @contextmanager
+    def _api_empty(url: str):
+        yield io.BytesIO(b"[]")
+
+    monkeypatch.setattr(release_resolver, "github_urlopen", _api_empty)
+    with pytest.raises(
+        ReleaseResolver.NoReleasesFoundError, match="No GitHub Releases published"
+    ):
+        ReleaseResolver.get_latest_release_tag("archived/releaseless")
+
+    monkeypatch.setattr(ReleaseResolver, "_git_exists", classmethod(lambda cls: True))
+    monkeypatch.setattr(
+        release_resolver.subprocess,
+        "run",
+        lambda args, **kw: release_resolver.subprocess.CompletedProcess(
+            args, 128, stdout="", stderr="remote: Repository not found.\nfatal: repository not found"
+        ),
+    )
+    with pytest.raises(
+        ReleaseResolver.UpstreamNotFoundError, match="Upstream repository not found"
+    ):
+        ReleaseResolver.get_version_tags("deleted/repo")
