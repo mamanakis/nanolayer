@@ -123,6 +123,24 @@ def _cache_scope_slug(scope: str, image: str, docker_platform: str) -> str:
     return re.sub(r"[^a-z0-9._-]+", "-", raw).strip("-")[:120]
 
 
+def _local_docker_builder() -> str:
+    context = os.environ.get("DOCKER_CONTEXT", "").strip()
+    if context:
+        return context
+    try:
+        res = subprocess.run(
+            ["docker", "context", "show"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return "default"
+    if res.returncode == 0 and res.stdout.strip():
+        return res.stdout.strip()
+    return "default"
+
+
 def _prepare_cached_base_image(
     image: str,
     docker_platform: str,
@@ -157,6 +175,7 @@ def _prepare_cached_base_image(
     has_gha_cache = bool(os.environ.get("ACTIONS_RUNTIME_TOKEN")) and bool(
         os.environ.get("ACTIONS_CACHE_URL") or os.environ.get("ACTIONS_RESULTS_URL")
     )
+    buildx_builder = os.environ.get("NANOLAYER_BUILDX_BUILDER", "").strip()
     slug = _cache_scope_slug(cache_scope, image, docker_platform)
 
     with tempfile.TemporaryDirectory() as ctx_dir:
@@ -174,12 +193,18 @@ def _prepare_cached_base_image(
             "docker",
             "buildx",
             "build",
-            "--platform",
-            docker_platform,
-            "--load",
-            "-t",
-            local_tag,
         ]
+        if buildx_builder:
+            cmd.extend(["--builder", buildx_builder])
+        cmd.extend(
+            [
+                "--platform",
+                docker_platform,
+                "--load",
+                "-t",
+                local_tag,
+            ]
+        )
         if has_gha_cache:
             cmd.extend(
                 [
@@ -361,6 +386,7 @@ def execute_current_python_in_container(
         if cached_image is not None:
             effective_image = cached_image
             dependencies = None
+            run_env["BUILDX_BUILDER"] = _local_docker_builder()
 
     try:
         with tempfile.TemporaryDirectory() as tempdir:

@@ -134,7 +134,11 @@ def test_run_tests_workflow_uses_native_arm64_and_caching() -> None:
     assert run_tests_wf.count('cache-dependency-path: "pyproject.toml"') == 7
     assert "--severity CRITICAL --ignore-unfixed --exit-code 1" in run_tests_wf
     assert "uses: ./.gha-cache-export" in run_tests_wf
+    assert "use: false" in run_tests_wf
     assert "NANOLAYER_DOCKER_CACHE_SCOPE" in run_tests_wf
+    assert (
+        "NANOLAYER_BUILDX_BUILDER: ${{ steps.buildx.outputs.name }}" in run_tests_wf
+    )
     assert "'ci-targets.json'" in run_tests_wf
     assert "'.github/workflows/release-binaries.yaml'" in run_tests_wf
 
@@ -157,6 +161,7 @@ def test_prepare_cached_base_image_uses_gha_cache_and_deduplicates(
 ) -> None:
     monkeypatch.setattr(helpers, "_PREPARED_BASE_IMAGES", set())
     monkeypatch.setenv("NANOLAYER_DOCKER_CACHE_SCOPE", "pkg-managers-amd64")
+    monkeypatch.setenv("NANOLAYER_BUILDX_BUILDER", "builder-ci")
     monkeypatch.setenv("ACTIONS_RUNTIME_TOKEN", "secret-token")
     monkeypatch.setenv("ACTIONS_CACHE_URL", "https://cache.example.invalid/")
 
@@ -178,6 +183,8 @@ def test_prepare_cached_base_image_uses_gha_cache_and_deduplicates(
     assert first_tag is not None and first_tag.startswith("nanolayer-ci-base:")
     assert second_tag == first_tag
     assert len(commands) == 1
+    assert "--builder" in commands[0]
+    assert "builder-ci" in commands[0]
     assert "--cache-from" in commands[0]
     assert "--cache-to" in commands[0]
     assert any(arg.startswith("type=gha,scope=") for arg in commands[0])
@@ -198,6 +205,45 @@ def test_prepare_cached_base_image_uses_gha_cache_and_deduplicates(
     assert len(commands) == 2
     assert "--cache-to" in commands[0]
     assert "--cache-to" not in commands[1]
+    assert "--builder" not in commands[1]
+
+
+def test_execute_current_python_in_container_uses_local_builder_for_cached_image(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.setenv("BUILDX_BUILDER", "builder-container")
+    monkeypatch.setattr(
+        helpers,
+        "_prepare_cached_base_image",
+        lambda image, docker_platform, dependencies: "nanolayer-ci-base:deadbeefcafe",
+    )
+    monkeypatch.setattr(helpers, "_local_docker_builder", lambda: "default")
+
+    captured_envs: list[dict[str, str]] = []
+
+    def _fake_devcontainer_run(
+        cmd: str,
+        shell: bool = False,
+        env: dict[str, str] | None = None,
+        check: bool = False,
+    ) -> SimpleNamespace:
+        del cmd, shell, check
+        if env is not None:
+            captured_envs.append(env)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(helpers.subprocess, "run", _fake_devcontainer_run)
+
+    rc = helpers.execute_current_python_in_container(
+        test_command="which bash",
+        image="python:3.14-alpine",
+        docker_platform="linux/arm64",
+    )
+    assert rc == 0
+    assert len(captured_envs) == 1
+    assert captured_envs[0]["BUILDX_BUILDER"] == "default"
 
 
 def test_ci_targets_manifest_maintenance_guards_and_repo_override(
