@@ -20,6 +20,7 @@ def test_apk_installer_delete_invokes_apk_del_on_alpine(
             lambda cls, id_like=False: LinuxInformationDesk.LinuxReleaseID.alpine
         ),
     )
+
     def _fake_invoke(command: str, **kwargs: object) -> int:
         invoked.append(command)
         return 0
@@ -57,11 +58,12 @@ def test_apk_installer_install_skips_missing_cache_and_restores_when_present(
     )
 
     invoked: list[str] = []
-    monkeypatch.setattr(
-        Invoker,
-        "invoke",
-        staticmethod(lambda command, **kwargs: invoked.append(command) or 0),
-    )
+
+    def _fake_invoke(command: str, **kwargs: object) -> int:
+        invoked.append(command)
+        return 0
+
+    monkeypatch.setattr(Invoker, "invoke", staticmethod(_fake_invoke))
 
     missing_cache = tmp_path / "missing-apk-cache"
     monkeypatch.setattr(apk_mod, "APK_CACHE_DIR", str(missing_cache))
@@ -93,3 +95,80 @@ def test_apk_installer_install_rejects_empty_packages(
 
     with pytest.raises(ValueError, match="packages cannot be empty"):
         ApkInstaller.install(["  ", ""])
+
+
+def test_apk_installer_skips_backup_when_preserve_apk_cache_false(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(
+        LinuxInformationDesk,
+        "get_release_id",
+        classmethod(
+            lambda cls, id_like=False: LinuxInformationDesk.LinuxReleaseID.alpine
+        ),
+    )
+    existing_cache = tmp_path / "apk"
+    existing_cache.mkdir()
+    monkeypatch.setattr(apk_mod, "APK_CACHE_DIR", str(existing_cache))
+
+    invoked: list[str] = []
+
+    def _fake_invoke(command: str, **kwargs: object) -> int:
+        invoked.append(command)
+        return 0
+
+    monkeypatch.setattr(Invoker, "invoke", staticmethod(_fake_invoke))
+
+    ApkInstaller.install(["jq"], preserve_apk_cache=False)
+    assert invoked == ["apk add --no-cache jq"]
+
+
+def test_apk_installer_preserves_install_error_when_restore_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(
+        LinuxInformationDesk,
+        "get_release_id",
+        classmethod(
+            lambda cls, id_like=False: LinuxInformationDesk.LinuxReleaseID.alpine
+        ),
+    )
+    existing_cache = tmp_path / "apk"
+    existing_cache.mkdir()
+    monkeypatch.setattr(apk_mod, "APK_CACHE_DIR", str(existing_cache))
+
+    def _failing_invoke(command: str, **kwargs: object) -> int:
+        if command.startswith("apk add"):
+            raise RuntimeError("apk install failed")
+        if command.startswith("rm -rf"):
+            raise RuntimeError("restore failed")
+        return 0
+
+    monkeypatch.setattr(Invoker, "invoke", staticmethod(_failing_invoke))
+
+    with pytest.raises(RuntimeError, match="apk install failed") as exc_info:
+        ApkInstaller.install(["jq"])
+    assert any(
+        "APK cache restore also failed" in note for note in exc_info.value.__notes__
+    )
+
+
+def test_apk_installer_validates_and_quotes_delete_and_rejects_flags(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        LinuxInformationDesk,
+        "get_release_id",
+        classmethod(
+            lambda cls, id_like=False: LinuxInformationDesk.LinuxReleaseID.alpine
+        ),
+    )
+
+    with pytest.raises(ValueError, match="packages cannot be empty"):
+        ApkInstaller.delete(["", "  "])
+
+    with pytest.raises(ValueError, match="invalid package name"):
+        ApkInstaller.install(["--allow-untrusted"])
+
+    with pytest.raises(ValueError, match="invalid package name"):
+        ApkInstaller.delete(["--purge"])

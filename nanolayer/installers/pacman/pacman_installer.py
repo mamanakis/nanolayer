@@ -37,17 +37,21 @@ class PacmanInstaller:
             "(Arch Linux, Manjaro, etc.)"
         )
 
-        if shutil.which("pacman") is None:
-            raise FileNotFoundError("'pacman' was not found in PATH")
-
         cleaned_packages = [package.strip() for package in packages if package.strip()]
         if not cleaned_packages:
             raise ValueError("packages cannot be empty")
+        for package in cleaned_packages:
+            if package.startswith("-"):
+                raise ValueError(f"invalid package name: {package}")
+
+        if shutil.which("pacman") is None:
+            raise FileNotFoundError("'pacman' was not found in PATH")
 
         package_args = shlex.join(cleaned_packages)
         with tempfile.TemporaryDirectory() as tempdir:
+            sync_existed = Path(PACMAN_SYNC_DIR).exists()
             sync_backup: Path | None = None
-            if preserve_sync_db and Path(PACMAN_SYNC_DIR).exists():
+            if preserve_sync_db and sync_existed:
                 Invoker.invoke(
                     command=f"cp -p -R {shlex.quote(PACMAN_SYNC_DIR)} {shlex.quote(tempdir)}"
                 )
@@ -67,18 +71,30 @@ class PacmanInstaller:
                     cleanup_commands.append(
                         f"rm -rf -- {shlex.quote(PACMAN_CACHE_DIR)}/*"
                     )
-                if preserve_sync_db and sync_backup is not None:
-                    cleanup_commands.append(
-                        f"rm -rf -- {shlex.quote(PACMAN_SYNC_DIR)} "
-                        f"&& mv -- {shlex.quote(str(sync_backup))} {shlex.quote(PACMAN_SYNC_DIR)}"
-                    )
+                if preserve_sync_db:
+                    if sync_backup is not None:
+                        cleanup_commands.append(
+                            f"rm -rf -- {shlex.quote(PACMAN_SYNC_DIR)} "
+                            f"&& mv -- {shlex.quote(str(sync_backup))} {shlex.quote(PACMAN_SYNC_DIR)}"
+                        )
+                    elif not sync_existed and Path(PACMAN_SYNC_DIR).exists():
+                        cleanup_commands.append(
+                            f"rm -rf -- {shlex.quote(PACMAN_SYNC_DIR)}"
+                        )
+
+                cleanup_errors: list[Exception] = []
                 for cmd in cleanup_commands:
                     try:
                         Invoker.invoke(command=cmd)
                     except Exception as cleanup_exc:
-                        if install_error is not None:
-                            install_error.add_note(
-                                f"Pacman cleanup also failed: {cleanup_exc}"
-                            )
-                        else:
-                            raise
+                        cleanup_errors.append(cleanup_exc)
+
+                if install_error is not None:
+                    for failure in cleanup_errors:
+                        install_error.add_note(
+                            f"Pacman cleanup also failed: {failure}"
+                        )
+                elif len(cleanup_errors) == 1:
+                    raise cleanup_errors[0]
+                elif cleanup_errors:
+                    raise ExceptionGroup("Pacman cleanup failed", cleanup_errors)

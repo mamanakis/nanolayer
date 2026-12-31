@@ -23,11 +23,12 @@ def test_dnf_installer_falls_back_to_microdnf(
     )
 
     invoked: list[str] = []
-    monkeypatch.setattr(
-        Invoker,
-        "invoke",
-        staticmethod(lambda command, **kwargs: invoked.append(command) or 0),
-    )
+
+    def _fake_invoke(command: str, **kwargs: object) -> int:
+        invoked.append(command)
+        return 0
+
+    monkeypatch.setattr(Invoker, "invoke", staticmethod(_fake_invoke))
 
     DnfInstaller.install(["jq", "curl"])
     assert invoked == ["microdnf install -y jq curl", "microdnf clean all"]
@@ -71,3 +72,42 @@ def test_dnf_installer_preserves_install_error_when_cleanup_fails(
     with pytest.raises(RuntimeError, match="install failed") as exc_info:
         DnfInstaller.install(["jq"])
     assert any("DNF cleanup also failed" in note for note in exc_info.value.__notes__)
+
+
+def test_dnf_installer_skips_clean_when_clean_cache_false(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        LinuxInformationDesk,
+        "get_release_id",
+        classmethod(
+            lambda cls, id_like=False: LinuxInformationDesk.LinuxReleaseID.fedora
+        ),
+    )
+    monkeypatch.setattr(dnf_mod.shutil, "which", lambda cmd: "/usr/bin/dnf")
+
+    invoked: list[str] = []
+
+    def _fake_invoke(command: str, **kwargs: object) -> int:
+        invoked.append(command)
+        return 0
+
+    monkeypatch.setattr(Invoker, "invoke", staticmethod(_fake_invoke))
+
+    DnfInstaller.install(["jq"], clean_cache=False)
+    assert invoked == ["dnf install -y jq"]
+
+
+def test_dnf_installer_rejects_flag_like_package_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        LinuxInformationDesk,
+        "get_release_id",
+        classmethod(
+            lambda cls, id_like=False: LinuxInformationDesk.LinuxReleaseID.fedora
+        ),
+    )
+
+    with pytest.raises(ValueError, match="invalid package name"):
+        DnfInstaller.install(["--setopt=tsflags=test"])

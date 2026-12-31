@@ -109,7 +109,17 @@ def test_cli_install_dnf_command() -> None:
         result = runner.invoke(install_app, ["dnf", "jq,curl"])
 
     assert result.exit_code == 0
-    mock_install.assert_called_once_with(packages=["jq", "curl"])
+    mock_install.assert_called_once_with(packages=["jq", "curl"], clean_cache=True)
+
+    with patch.object(DnfInstaller, "install") as mock_install_no_clean:
+        result_no_clean = runner.invoke(
+            install_app, ["dnf", "jq,curl", "--no-clean-cache"]
+        )
+
+    assert result_no_clean.exit_code == 0
+    mock_install_no_clean.assert_called_once_with(
+        packages=["jq", "curl"], clean_cache=False
+    )
 
 
 @pytest.mark.integration

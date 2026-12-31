@@ -1,7 +1,6 @@
 import shlex
 import tempfile
 from pathlib import Path
-from typing import List
 
 from nanolayer.utils.invoker import Invoker
 from nanolayer.utils.linux_information_desk import LinuxInformationDesk
@@ -10,6 +9,16 @@ APK_CACHE_DIR = "/var/cache/apk"
 
 
 class ApkInstaller:
+    @staticmethod
+    def _clean_packages(packages: list[str]) -> list[str]:
+        cleaned_packages = [package.strip() for package in packages if package.strip()]
+        if not cleaned_packages:
+            raise ValueError("packages cannot be empty")
+        for package in cleaned_packages:
+            if package.startswith("-"):
+                raise ValueError(f"invalid package name: {package}")
+        return cleaned_packages
+
     @classmethod
     def is_alpine(cls) -> bool:
         return (
@@ -18,21 +27,20 @@ class ApkInstaller:
         )
 
     @classmethod
-    def delete(cls, packages: List[str]) -> None:
+    def delete(cls, packages: list[str]) -> None:
         assert cls.is_alpine(), "apk should be used on alpine linux distribution"
-        Invoker.invoke(command=f"apk del {' '.join(packages)}")
+        cleaned_packages = cls._clean_packages(packages)
+        Invoker.invoke(command=f"apk del {shlex.join(cleaned_packages)}")
 
     @classmethod
     def install(
         cls,
-        packages: List[str],
+        packages: list[str],
         preserve_apk_cache: bool = True,
     ) -> None:
         assert cls.is_alpine(), "apk should be used on alpine linux distribution"
 
-        cleaned_packages = [package.strip() for package in packages if package.strip()]
-        if not cleaned_packages:
-            raise ValueError("packages cannot be empty")
+        cleaned_packages = cls._clean_packages(packages)
 
         package_args = shlex.join(cleaned_packages)
         with tempfile.TemporaryDirectory() as tempdir:

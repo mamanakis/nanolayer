@@ -37,6 +37,9 @@ class DnfInstaller:
         cleaned_packages = [package.strip() for package in packages if package.strip()]
         if not cleaned_packages:
             raise ValueError("packages cannot be empty")
+        for package in cleaned_packages:
+            if package.startswith("-"):
+                raise ValueError(f"invalid package name: {package}")
 
         pkg_manager = cls._resolve_package_manager()
         package_args = shlex.join(cleaned_packages)

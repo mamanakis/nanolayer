@@ -1,23 +1,15 @@
 import subprocess
 import sys
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-pytest.importorskip("typer")
-pytest.importorskip("pydantic")
-
-from pathlib import Path
-from typer.testing import CliRunner
-
-from nanolayer.__main__ import app
 from nanolayer.installers.apt.apt_installer import AptInstaller
 from nanolayer.installers.apt_get.apt_get_installer import AptGetInstaller
 from nanolayer.installers.aptitude.aptitude_installer import AptitudeInstaller
 from nanolayer.utils import invoker as invoker_mod
 from nanolayer.utils.invoker import Invoker
-
-runner = CliRunner()
 
 
 @pytest.mark.parametrize(
@@ -33,6 +25,13 @@ def test_cli_apt_family_accepts_legacy_cleanup_flags(
     subcommand: str,
     installer_cls: Any,
 ) -> None:
+    pytest.importorskip("typer")
+    pytest.importorskip("pydantic")
+    from typer.testing import CliRunner
+
+    from nanolayer.__main__ import app
+
+    runner = CliRunner()
     calls: list[dict[str, Any]] = []
 
     def _fake_install(cls: Any, **kwargs: Any) -> None:

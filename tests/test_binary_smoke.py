@@ -66,6 +66,11 @@ _DNF_IMAGE_TOKENS = (
     "ubi",
 )
 
+_PACMAN_IMAGE_TOKENS = (
+    "archlinux",
+    "manjaro",
+)
+
 
 def _get_pkg_install_cmd(smoke_image: str) -> str:
     image_lower = smoke_image.lower()
@@ -73,6 +78,8 @@ def _get_pkg_install_cmd(smoke_image: str) -> str:
         return "nanolayer install apk bash,jq,ca-certificates"
     if any(token in image_lower for token in _DNF_IMAGE_TOKENS):
         return "nanolayer install dnf jq,ca-certificates"
+    if any(token in image_lower for token in _PACMAN_IMAGE_TOKENS):
+        return "nanolayer install pacman jq,ca-certificates"
     return "nanolayer install apt jq,ca-certificates"
 
 
