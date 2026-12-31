@@ -9,6 +9,13 @@ APK_CACHE_DIR = "/var/cache/apk"
 
 
 class ApkInstaller:
+    SUPPORTED_RELEASE_IDS = frozenset(
+        {
+            LinuxInformationDesk.LinuxReleaseID.alpine,
+            LinuxInformationDesk.LinuxReleaseID.wolfi,
+        }
+    )
+
     @staticmethod
     def _clean_packages(packages: list[str]) -> list[str]:
         cleaned_packages = [package.strip() for package in packages if package.strip()]
@@ -27,8 +34,17 @@ class ApkInstaller:
         )
 
     @classmethod
+    def is_apk_based(cls) -> bool:
+        return (
+            LinuxInformationDesk.get_release_id(id_like=True)
+            in cls.SUPPORTED_RELEASE_IDS
+        )
+
+    @classmethod
     def delete(cls, packages: list[str]) -> None:
-        assert cls.is_alpine(), "apk should be used on alpine linux distribution"
+        assert (
+            cls.is_apk_based()
+        ), "apk should be used on alpine or wolfi linux distributions"
         cleaned_packages = cls._clean_packages(packages)
         Invoker.invoke(command=f"apk del {shlex.join(cleaned_packages)}")
 
@@ -38,14 +54,17 @@ class ApkInstaller:
         packages: list[str],
         preserve_apk_cache: bool = True,
     ) -> None:
-        assert cls.is_alpine(), "apk should be used on alpine linux distribution"
+        assert (
+            cls.is_apk_based()
+        ), "apk should be used on alpine or wolfi linux distributions"
 
         cleaned_packages = cls._clean_packages(packages)
 
         package_args = shlex.join(cleaned_packages)
         with tempfile.TemporaryDirectory() as tempdir:
+            cache_existed = Path(APK_CACHE_DIR).exists()
             backup: Path | None = None
-            if preserve_apk_cache and Path(APK_CACHE_DIR).exists():
+            if preserve_apk_cache and cache_existed:
                 Invoker.invoke(
                     command=f"cp -p -R {shlex.quote(APK_CACHE_DIR)} {shlex.quote(tempdir)}"
                 )
@@ -58,15 +77,20 @@ class ApkInstaller:
                 install_error = exc
                 raise
             finally:
-                if backup is not None:
-                    # Note: not using dir/* syntax as that doesnt work on 'sh' shell (alpine)
-                    try:
-                        Invoker.invoke(
-                            command=(
-                                f"rm -rf -- {shlex.quote(APK_CACHE_DIR)} "
-                                f"&& mv -- {shlex.quote(str(backup))} {shlex.quote(APK_CACHE_DIR)}"
-                            )
+                cleanup_cmd: str | None = None
+                if preserve_apk_cache:
+                    if backup is not None:
+                        # Note: not using dir/* syntax as that doesnt work on 'sh' shell (alpine)
+                        cleanup_cmd = (
+                            f"rm -rf -- {shlex.quote(APK_CACHE_DIR)} "
+                            f"&& mv -- {shlex.quote(str(backup))} {shlex.quote(APK_CACHE_DIR)}"
                         )
+                    elif not cache_existed and Path(APK_CACHE_DIR).exists():
+                        cleanup_cmd = f"rm -rf -- {shlex.quote(APK_CACHE_DIR)}"
+
+                if cleanup_cmd is not None:
+                    try:
+                        Invoker.invoke(command=cleanup_cmd)
                     except Exception as cleanup_exc:
                         if install_error is not None:
                             install_error.add_note(

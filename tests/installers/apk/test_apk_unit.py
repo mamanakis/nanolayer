@@ -172,3 +172,35 @@ def test_apk_installer_validates_and_quotes_delete_and_rejects_flags(
 
     with pytest.raises(ValueError, match="invalid package name"):
         ApkInstaller.delete(["--purge"])
+
+
+def test_apk_installer_supports_wolfi_and_cleans_newly_created_cache(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(
+        LinuxInformationDesk,
+        "get_release_id",
+        classmethod(
+            lambda cls, id_like=False: LinuxInformationDesk.LinuxReleaseID.wolfi
+        ),
+    )
+    assert ApkInstaller.is_alpine() is False
+    assert ApkInstaller.is_apk_based() is True
+
+    cache_dir = tmp_path / "apk-cache"
+    monkeypatch.setattr(apk_mod, "APK_CACHE_DIR", str(cache_dir))
+    invoked: list[str] = []
+
+    def _fake_invoke(command: str, **kwargs: object) -> int:
+        invoked.append(command)
+        if command.startswith("apk add"):
+            cache_dir.mkdir()
+        return 0
+
+    monkeypatch.setattr(Invoker, "invoke", staticmethod(_fake_invoke))
+
+    ApkInstaller.install(["jq"])
+    assert invoked == [
+        "apk add --no-cache jq",
+        f"rm -rf -- {shlex.quote(str(cache_dir))}",
+    ]

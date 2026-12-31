@@ -56,11 +56,22 @@ def nanolayer_binary() -> Path:
     return binary_path
 
 
+_APK_IMAGE_TOKENS = (
+    "alpine",
+    "chainguard",
+    "wolfi",
+)
+
 _DNF_IMAGE_TOKENS = (
     "almalinux",
+    "amazonlinux",
+    "amzn",
+    "azurelinux",
     "centos",
     "fedora",
+    "mariner",
     "oraclelinux",
+    "photon",
     "rhel",
     "rockylinux",
     "ubi",
@@ -71,15 +82,23 @@ _PACMAN_IMAGE_TOKENS = (
     "manjaro",
 )
 
+_ZYPPER_IMAGE_TOKENS = (
+    "bci",
+    "opensuse",
+    "sles",
+)
+
 
 def _get_pkg_install_cmd(smoke_image: str) -> str:
     image_lower = smoke_image.lower()
-    if "alpine" in image_lower:
+    if any(token in image_lower for token in _APK_IMAGE_TOKENS):
         return "nanolayer install apk bash,jq,ca-certificates"
     if any(token in image_lower for token in _DNF_IMAGE_TOKENS):
         return "nanolayer install dnf jq,ca-certificates"
     if any(token in image_lower for token in _PACMAN_IMAGE_TOKENS):
         return "nanolayer install pacman jq,ca-certificates"
+    if any(token in image_lower for token in _ZYPPER_IMAGE_TOKENS):
+        return "nanolayer install zypper jq,ca-certificates"
     return "nanolayer install apt jq,ca-certificates"
 
 

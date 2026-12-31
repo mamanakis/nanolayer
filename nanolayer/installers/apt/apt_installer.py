@@ -1,9 +1,12 @@
 import shlex
 
-from nanolayer.installers.apt_common import apt_install_session
+from nanolayer.installers.apt_common import (
+    apt_install_session,
+    clean_apt_packages,
+    is_debian_like_distro,
+)
 from nanolayer.installers.apt_get.apt_get_installer import AptGetInstaller
 from nanolayer.utils.invoker import Invoker
-from nanolayer.utils.linux_information_desk import LinuxInformationDesk
 
 
 class AptInstaller:
@@ -21,10 +24,7 @@ class AptInstaller:
 
     @classmethod
     def is_debian_like(cls) -> bool:
-        return (
-            LinuxInformationDesk.get_release_id(id_like=True)
-            == LinuxInformationDesk.LinuxReleaseID.debian
-        )
+        return is_debian_like_distro()
 
     @classmethod
     def install(
@@ -40,7 +40,7 @@ class AptInstaller:
             cls.is_debian_like()
         ), "apt should be used on debian-like linux distribution (debian, ubuntu, raspian  etc)"
 
-        package_args = shlex.join([package.strip() for package in packages])
+        package_args = shlex.join(clean_apt_packages(packages))
         with apt_install_session(
             "apt clean",
             clean_ppas=clean_ppas,

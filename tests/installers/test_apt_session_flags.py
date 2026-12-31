@@ -241,3 +241,36 @@ def test_apt_get_ppa_update_failure_preserves_stderr_and_cleans_up(
     assert "apt-get clean" in commands
     assert "apt-get -y purge software-properties-common --auto-remove" in commands
     assert any(cmd.startswith("rm -rf -- /var/lib/apt/lists") for cmd in commands)
+
+
+def test_apt_installers_reject_empty_and_flag_like_inputs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(AptInstaller, "is_debian_like", classmethod(lambda cls: True))
+    monkeypatch.setattr(
+        AptGetInstaller, "is_debian_like", classmethod(lambda cls: True)
+    )
+    monkeypatch.setattr(AptGetInstaller, "is_ubuntu", classmethod(lambda cls: True))
+    monkeypatch.setattr(
+        AptitudeInstaller, "is_debian_like", classmethod(lambda cls: True)
+    )
+
+    for installer in (AptInstaller, AptGetInstaller, AptitudeInstaller):
+        with pytest.raises(ValueError, match="packages cannot be empty"):
+            installer.install(["", "  "])
+        with pytest.raises(ValueError, match="invalid package name"):
+            installer.install(["--option=Dpkg::Options::=--force-all"])
+
+    monkeypatch.setattr(Invoker, "invoke", staticmethod(lambda cmd, **kw: 0))
+    orig_exists = Path.exists
+    monkeypatch.setattr(
+        Path,
+        "exists",
+        lambda p: (
+            False
+            if str(p).replace("\\", "/") == "/var/lib/apt/lists"
+            else orig_exists(p)
+        ),
+    )
+    with pytest.raises(ValueError, match="invalid ppa"):
+        AptGetInstaller.install(["jq"], ppas=["--remove"])

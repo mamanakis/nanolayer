@@ -15,6 +15,7 @@ from nanolayer.installers.devcontainer_feature.oci_feature_installer import (
 from nanolayer.installers.dnf.dnf_installer import DnfInstaller
 from nanolayer.installers.gh_release.gh_release_installer import GHReleaseInstaller
 from nanolayer.installers.pacman.pacman_installer import PacmanInstaller
+from nanolayer.installers.zypper.zypper_installer import ZypperInstaller
 
 runner = CliRunner()
 
@@ -130,6 +131,7 @@ def test_cli_apk_dnf_and_pacman_forward_packages_and_cache_flags(
     apk_calls: list[dict[str, Any]] = []
     dnf_calls: list[dict[str, Any]] = []
     pacman_calls: list[dict[str, Any]] = []
+    zypper_calls: list[dict[str, Any]] = []
 
     monkeypatch.setattr(
         ApkInstaller,
@@ -145,6 +147,11 @@ def test_cli_apk_dnf_and_pacman_forward_packages_and_cache_flags(
         PacmanInstaller,
         "install",
         classmethod(lambda cls, **kwargs: pacman_calls.append(kwargs)),
+    )
+    monkeypatch.setattr(
+        ZypperInstaller,
+        "install",
+        classmethod(lambda cls, **kwargs: zypper_calls.append(kwargs)),
     )
 
     res_apk = runner.invoke(
@@ -176,3 +183,9 @@ def test_cli_apk_dnf_and_pacman_forward_packages_and_cache_flags(
             "preserve_sync_db": False,
         },
     ]
+
+    res_zypper = runner.invoke(
+        app, ["install", "zypper", "jq,curl", "--no-clean-cache"]
+    )
+    assert res_zypper.exit_code == 0, res_zypper.output
+    assert zypper_calls == [{"packages": ["jq", "curl"], "clean_cache": False}]

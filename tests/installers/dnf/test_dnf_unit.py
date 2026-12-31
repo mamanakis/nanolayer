@@ -31,7 +31,10 @@ def test_dnf_installer_falls_back_to_microdnf(
     monkeypatch.setattr(Invoker, "invoke", staticmethod(_fake_invoke))
 
     DnfInstaller.install(["jq", "curl"])
-    assert invoked == ["microdnf install -y jq curl", "microdnf clean all"]
+    assert invoked == [
+        "microdnf install -y --setopt=install_weak_deps=0 jq curl",
+        "microdnf clean all",
+    ]
 
 
 def test_dnf_installer_raises_when_neither_dnf_nor_microdnf_exists(
@@ -95,7 +98,35 @@ def test_dnf_installer_skips_clean_when_clean_cache_false(
     monkeypatch.setattr(Invoker, "invoke", staticmethod(_fake_invoke))
 
     DnfInstaller.install(["jq"], clean_cache=False)
-    assert invoked == ["dnf install -y jq"]
+    assert invoked == ["dnf install -y --setopt=install_weak_deps=0 jq"]
+
+
+def test_dnf_installer_supports_tdnf_and_yum_without_weak_deps_flag(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        LinuxInformationDesk,
+        "get_release_id",
+        classmethod(
+            lambda cls, id_like=False: LinuxInformationDesk.LinuxReleaseID.azurelinux
+        ),
+    )
+    monkeypatch.setattr(
+        dnf_mod.shutil,
+        "which",
+        lambda cmd: "/usr/bin/tdnf" if cmd == "tdnf" else None,
+    )
+
+    invoked: list[str] = []
+
+    def _fake_invoke(command: str, **kwargs: object) -> int:
+        invoked.append(command)
+        return 0
+
+    monkeypatch.setattr(Invoker, "invoke", staticmethod(_fake_invoke))
+
+    DnfInstaller.install(["jq"])
+    assert invoked == ["tdnf install -y jq", "tdnf clean all"]
 
 
 def test_dnf_installer_rejects_flag_like_package_name(

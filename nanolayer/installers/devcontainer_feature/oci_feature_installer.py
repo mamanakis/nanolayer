@@ -1,5 +1,6 @@
 import logging
 import os
+import shutil
 import sys
 import tempfile
 from collections.abc import Mapping
@@ -133,7 +134,13 @@ class OCIFeatureInstaller:
             ]
         )
 
-        command = f"cd {quote(tempdir)} && chmod +x -R . && {env_variables_cmd} bash "
+        if sys.platform.startswith("linux") and shutil.which("bash") is None:
+            raise FileNotFoundError(
+                "'bash' was not found in PATH; install bash before running "
+                "devcontainer-feature (for example, 'nanolayer install apk bash')."
+            )
+
+        command = f"cd {quote(tempdir)} && chmod -R +x . && {env_variables_cmd} bash "
 
         # will make sure it will get the env variable that are
         # defined in various rc files

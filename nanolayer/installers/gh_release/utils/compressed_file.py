@@ -4,6 +4,7 @@ Credit: adapted from https://stackoverflow.com/a/13045892
 
 import bz2
 import gzip
+import lzma
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -64,10 +65,19 @@ class GZFile(CompressedFile):
         return gzip.GzipFile(self.f)
 
 
+class XZFile(CompressedFile):
+    magic = b"\xfd7zXZ\x00"
+    file_type = "xz"
+    mime_type = "compressed/xz"
+
+    def open(self) -> lzma.LZMAFile:
+        return lzma.LZMAFile(self.f)
+
+
 def get_compressed_file(filename: str | Path) -> CompressedFile | None:
     with open(filename, "rb") as f:
         start_of_file = f.read(1024)
-        for cls in (ZIPFile, BZ2File, GZFile):
+        for cls in (ZIPFile, BZ2File, GZFile, XZFile):
             if cls.is_magic(start_of_file):
                 return cls(filename)
 

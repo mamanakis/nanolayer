@@ -94,9 +94,15 @@ class LinuxInformationDesk:
         ubuntu = "ubuntu"
         debian = "debian"
         alpine = "alpine"
+        wolfi = "wolfi"
         rhel = "rhel"
         fedora = "fedora"
+        amzn = "amzn"
+        azurelinux = "azurelinux"
+        mariner = "mariner"
+        photon = "photon"
         opensuse = "opensuse"
+        sles = "sles"
         raspbian = "raspbian"
         manjaro = "manjaro"
         arch = "arch"
@@ -107,11 +113,11 @@ class LinuxInformationDesk:
         parsed_os_release = EnvFile.parse(cls.OS_RELEASE_PATH)
 
         if id_like:
-            os_release_id = parsed_os_release.get("ID_LIKE")
-            if os_release_id is None:
-                os_release_id = parsed_os_release["ID"]
+            os_release_id = parsed_os_release.get("ID_LIKE", "").strip()
+            if not os_release_id:
+                os_release_id = parsed_os_release.get("ID", "").strip()
         else:
-            os_release_id = parsed_os_release["ID"]
+            os_release_id = parsed_os_release.get("ID", "").strip()
 
         return os_release_id
 
@@ -129,25 +135,37 @@ class LinuxInformationDesk:
     def get_release_id(
         cls, id_like: bool = False
     ) -> Optional["LinuxInformationDesk.LinuxReleaseID"]:
-        os_release_id = cls._get_release_id_str(id_like=id_like).lower()
+        tokens = set(cls._get_release_id_str(id_like=id_like).lower().split())
 
-        if "ubuntu" in os_release_id:
+        if "ubuntu" in tokens:
             return cls.LinuxReleaseID.ubuntu
-        if "debian" in os_release_id:
+        if "debian" in tokens:
             return cls.LinuxReleaseID.debian
-        if "alpine" in os_release_id:
+        if "alpine" in tokens:
             return cls.LinuxReleaseID.alpine
-        if "fedora" in os_release_id:
+        if "wolfi" in tokens or "chainguard" in tokens:
+            return cls.LinuxReleaseID.wolfi
+        if "fedora" in tokens:
             return cls.LinuxReleaseID.fedora
-        if "opensuse" in os_release_id:
+        if any(t == "opensuse" or t.startswith("opensuse-") for t in tokens):
             return cls.LinuxReleaseID.opensuse
-        if "rhel" in os_release_id:
+        if "sles" in tokens or "suse" in tokens:
+            return cls.LinuxReleaseID.sles
+        if "rhel" in tokens or "centos" in tokens:
             return cls.LinuxReleaseID.rhel
-        if "raspbian" in os_release_id:
+        if "amzn" in tokens:
+            return cls.LinuxReleaseID.amzn
+        if "azurelinux" in tokens:
+            return cls.LinuxReleaseID.azurelinux
+        if "mariner" in tokens:
+            return cls.LinuxReleaseID.mariner
+        if "photon" in tokens:
+            return cls.LinuxReleaseID.photon
+        if "raspbian" in tokens:
             return cls.LinuxReleaseID.raspbian
-        if "manjaro" in os_release_id:
+        if "manjaro" in tokens:
             return cls.LinuxReleaseID.manjaro
-        if "arch" in os_release_id:
+        if "arch" in tokens or "archlinux" in tokens:
             return cls.LinuxReleaseID.arch
         return None
 

@@ -19,6 +19,9 @@ from nanolayer.utils.linux_information_desk import LinuxInformationDesk
         ('ID="rocky"\nID_LIKE="rhel centos fedora"\n', True),
         ('ID="almalinux"\nID_LIKE="rhel centos fedora"\n', True),
         ('ID="bluefin"\nID_LIKE="fedora"\n', True),
+        ('ID="amzn"\nVERSION_ID="2023"\n', True),
+        ('ID="azurelinux"\nID_LIKE="mariner"\n', True),
+        ('ID="photon"\n', True),
         ('ID=ubuntu\nID_LIKE=debian\n', False),
         ('ID=debian\n', False),
         ('ID=alpine\n', False),
@@ -52,7 +55,7 @@ def test_dnf_install_invokes_install_and_clean(monkeypatch: pytest.MonkeyPatch) 
     DnfInstaller.install(["jq", " curl "])
 
     assert invoked_commands == [
-        "dnf install -y jq curl",
+        "dnf install -y --setopt=install_weak_deps=0 jq curl",
         "dnf clean all",
     ]
 
@@ -74,7 +77,7 @@ def test_dnf_install_cleans_on_failure(monkeypatch: pytest.MonkeyPatch) -> None:
         DnfInstaller.install(["nonexistent-pkg"])
 
     assert invoked_commands == [
-        "dnf install -y nonexistent-pkg",
+        "dnf install -y --setopt=install_weak_deps=0 nonexistent-pkg",
         "dnf clean all",
     ]
 

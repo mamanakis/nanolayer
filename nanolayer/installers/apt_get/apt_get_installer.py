@@ -5,6 +5,8 @@ from nanolayer.installers.apt_common import (
     PPA_SUPPORT_PACKAGES,
     PPA_SUPPORT_PACKAGES_DEBIAN,
     apt_install_session,
+    clean_apt_packages,
+    is_debian_like_distro,
 )
 from nanolayer.utils.invoker import Invoker
 from nanolayer.utils.linux_information_desk import LinuxInformationDesk
@@ -31,10 +33,7 @@ class AptGetInstaller:
 
     @classmethod
     def is_debian_like(cls) -> bool:
-        return (
-            LinuxInformationDesk.get_release_id(id_like=True)
-            == LinuxInformationDesk.LinuxReleaseID.debian
-        )
+        return is_debian_like_distro()
 
     @classmethod
     def install(
@@ -50,7 +49,7 @@ class AptGetInstaller:
             cls.is_debian_like()
         ), "apt-get should be used on debian-like linux distribution (debian, ubuntu, raspian  etc)"
 
-        package_args = shlex.join([package.strip() for package in packages])
+        package_args = shlex.join(clean_apt_packages(packages))
         with apt_install_session(
             "apt-get clean",
             clean_ppas=clean_ppas,

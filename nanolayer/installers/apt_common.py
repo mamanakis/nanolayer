@@ -8,10 +8,35 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from nanolayer.utils.invoker import Invoker
+from nanolayer.utils.linux_information_desk import LinuxInformationDesk
 
 APT_LISTS_DIR = "/var/lib/apt/lists"
 PPA_SUPPORT_PACKAGES: tuple[str, ...] = ("software-properties-common",)
 PPA_SUPPORT_PACKAGES_DEBIAN: tuple[str, ...] = ("python3-launchpadlib",)
+DEBIAN_LIKE_RELEASE_IDS = frozenset(
+    {
+        LinuxInformationDesk.LinuxReleaseID.debian,
+        LinuxInformationDesk.LinuxReleaseID.ubuntu,
+        LinuxInformationDesk.LinuxReleaseID.raspbian,
+    }
+)
+
+
+def is_debian_like_distro() -> bool:
+    return (
+        LinuxInformationDesk.get_release_id(id_like=True)
+        in DEBIAN_LIKE_RELEASE_IDS
+    )
+
+
+def clean_apt_packages(packages: list[str]) -> list[str]:
+    cleaned_packages = [package.strip() for package in packages if package.strip()]
+    if not cleaned_packages:
+        raise ValueError("packages cannot be empty")
+    for package in cleaned_packages:
+        if package.startswith("-"):
+            raise ValueError(f"invalid package name: {package}")
+    return cleaned_packages
 
 
 class AptInstallSession:
@@ -49,6 +74,17 @@ class AptInstallSession:
     ) -> None:
         if not ppas:
             return
+        cleaned_ppas: list[str] = []
+        for ppa in ppas:
+            stripped = ppa.strip()
+            if not stripped:
+                continue
+            if stripped.startswith("-"):
+                raise ValueError(f"invalid ppa: {stripped}")
+            cleaned_ppas.append(stripped)
+        if not cleaned_ppas:
+            return
+
         if not is_ubuntu and not force_on_non_ubuntu:
             warnings.warn(
                 "PPAs are ignored on non-Ubuntu distributions; "
@@ -63,14 +99,16 @@ class AptInstallSession:
         for package in packages:
             self.ensure_temporary_package(package)
 
-        for ppa in ppas:
+        for ppa in cleaned_ppas:
             name = shlex.quote(ppa if ppa.startswith("ppa:") else f"ppa:{ppa}")
             # Update separately so a failed index refresh cannot lose additions.
             Invoker.invoke(f"add-apt-repository -y --no-update {name}")
             self._added_ppas.append(name)
         Invoker.invoke("apt-get update -y")
 
-    def cleanup(self, backup: Path | None = None) -> list[Exception]:
+    def cleanup(
+        self, backup: Path | None = None, *, lists_existed: bool = True
+    ) -> list[Exception]:
         commands: list[str] = []
         if self.clean_ppas:
             commands.extend(
@@ -83,10 +121,13 @@ class AptInstallSession:
             f"apt-get -y purge {package} --auto-remove"
             for package in reversed(self._temporary_packages)
         )
-        if self.preserve_apt_list and backup is not None:
-            commands.append(
-                f"rm -rf -- {APT_LISTS_DIR} && mv -- {shlex.quote(str(backup))} {APT_LISTS_DIR}"
-            )
+        if self.preserve_apt_list:
+            if backup is not None:
+                commands.append(
+                    f"rm -rf -- {APT_LISTS_DIR} && mv -- {shlex.quote(str(backup))} {APT_LISTS_DIR}"
+                )
+            elif not lists_existed and Path(APT_LISTS_DIR).exists():
+                commands.append(f"rm -rf -- {APT_LISTS_DIR}")
         failures: list[Exception] = []
         for command in commands:
             try:
@@ -105,8 +146,9 @@ def apt_install_session(
     preserve_apt_list: bool = True,
 ) -> Iterator[AptInstallSession]:
     with tempfile.TemporaryDirectory() as tempdir:
+        lists_existed = Path(APT_LISTS_DIR).exists()
         backup: Path | None = None
-        if preserve_apt_list and Path(APT_LISTS_DIR).exists():
+        if preserve_apt_list and lists_existed:
             # Do not attempt a restore unless the backup completed successfully.
             Invoker.invoke(f"cp -p -R {APT_LISTS_DIR} {shlex.quote(tempdir)}")
             backup = Path(tempdir) / "lists"
@@ -123,7 +165,7 @@ def apt_install_session(
             install_error = exc
             raise
         finally:
-            failures = session.cleanup(backup)
+            failures = session.cleanup(backup, lists_existed=lists_existed)
             if failures and install_error is None:
                 raise ExceptionGroup("APT cleanup failed", failures)
             if install_error is not None:

@@ -13,6 +13,7 @@ from nanolayer.installers.devcontainer_feature.oci_feature_installer import (
 from nanolayer.installers.dnf.dnf_installer import DnfInstaller
 from nanolayer.installers.gh_release.gh_release_installer import GHReleaseInstaller
 from nanolayer.installers.pacman.pacman_installer import PacmanInstaller
+from nanolayer.installers.zypper.zypper_installer import ZypperInstaller
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +88,7 @@ def install_apt_get_packages(
     preserve_apt_list: bool = True,
 ) -> None:
     AptGetInstaller.install(
-        packages=packages.split(","),
+        packages=packages.split(",") if packages else [],
         ppas=ppas.split(",") if ppas else None,
         force_ppas_on_non_ubuntu=force_ppas_on_non_ubuntu,
         clean_ppas=clean_ppas,
@@ -108,7 +109,7 @@ def install_apt_packages(
     preserve_apt_list: bool = True,
 ) -> None:
     AptInstaller.install(
-        packages=packages.split(","),
+        packages=packages.split(",") if packages else [],
         ppas=ppas.split(",") if ppas else None,
         force_ppas_on_non_ubuntu=force_ppas_on_non_ubuntu,
         clean_ppas=clean_ppas,
@@ -131,7 +132,7 @@ def install_aptitude_packages(
     preserve_apt_list: bool = True,
 ) -> None:
     AptitudeInstaller.install(
-        packages=packages.split(","),
+        packages=packages.split(",") if packages else [],
         ppas=ppas.split(",") if ppas else None,
         force_ppas_on_non_ubuntu=force_ppas_on_non_ubuntu,
         clean_ppas=clean_ppas,
@@ -174,6 +175,19 @@ def install_pacman_packages(
         packages=packages.split(",") if packages else [],
         clean_cache=clean_cache,
         preserve_sync_db=preserve_sync_db,
+    )
+
+
+@app.command("zypper")
+def install_zypper_packages(
+    packages: str = typer.Argument(
+        None, help="comma separated list of zypper packages"
+    ),
+    clean_cache: bool = True,
+) -> None:
+    ZypperInstaller.install(
+        packages=packages.split(",") if packages else [],
+        clean_cache=clean_cache,
     )
 
 

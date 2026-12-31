@@ -8,7 +8,11 @@ from nanolayer.utils.linux_information_desk import LinuxInformationDesk
 class DnfInstaller:
     SUPPORTED_RELEASE_IDS = frozenset(
         {
+            LinuxInformationDesk.LinuxReleaseID.amzn,
+            LinuxInformationDesk.LinuxReleaseID.azurelinux,
             LinuxInformationDesk.LinuxReleaseID.fedora,
+            LinuxInformationDesk.LinuxReleaseID.mariner,
+            LinuxInformationDesk.LinuxReleaseID.photon,
             LinuxInformationDesk.LinuxReleaseID.rhel,
         }
     )
@@ -22,16 +26,23 @@ class DnfInstaller:
 
     @staticmethod
     def _resolve_package_manager() -> str:
-        for cmd in ("dnf", "microdnf"):
+        for cmd in ("dnf", "microdnf", "tdnf", "yum"):
             if shutil.which(cmd) is not None:
                 return cmd
-        raise FileNotFoundError("Neither 'dnf' nor 'microdnf' was found in PATH")
+        raise FileNotFoundError(
+            "None of 'dnf', 'microdnf', 'tdnf', or 'yum' was found in PATH"
+        )
 
     @classmethod
-    def install(cls, packages: list[str], clean_cache: bool = True) -> None:
+    def install(
+        cls,
+        packages: list[str],
+        clean_cache: bool = True,
+        install_weak_deps: bool = False,
+    ) -> None:
         assert cls.is_rhel_or_fedora_like(), (
             "dnf should be used on RHEL/Fedora-like linux distributions "
-            "(RHEL, CentOS, Rocky, Alma, Fedora, Universal Blue, etc.)"
+            "(RHEL, CentOS, Rocky, Alma, Fedora, Amazon Linux, Azure Linux, Photon, etc.)"
         )
 
         cleaned_packages = [package.strip() for package in packages if package.strip()]
@@ -42,10 +53,17 @@ class DnfInstaller:
                 raise ValueError(f"invalid package name: {package}")
 
         pkg_manager = cls._resolve_package_manager()
+        weak_deps_flag = (
+            " --setopt=install_weak_deps=0"
+            if not install_weak_deps and pkg_manager in ("dnf", "microdnf")
+            else ""
+        )
         package_args = shlex.join(cleaned_packages)
         install_error: BaseException | None = None
         try:
-            Invoker.invoke(command=f"{pkg_manager} install -y {package_args}")
+            Invoker.invoke(
+                command=f"{pkg_manager} install -y{weak_deps_flag} {package_args}"
+            )
         except BaseException as exc:
             install_error = exc
             raise
