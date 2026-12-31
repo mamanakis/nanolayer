@@ -199,3 +199,20 @@ python3 -m pytest -m packaging -v tests/test_packaging.py
 # Build & smoke-test the standalone PyInstaller binary in a bare container
 python3 -m pytest -m binary -v tests/test_binary_smoke.py
 ```
+
+## Rehosting & Upstream Lineage
+
+To rehost this repository under your own GitHub namespace while preserving the `nanolayer` binary name (for Dockerfile and Dev Container Feature compatibility) and recording upstream provenance, run `scripts/relocate_repo.py`:
+
+```shell
+# Preview all repository and lineage updates without modifying files
+python3 scripts/relocate_repo.py --dry-run newguy/nlayer
+
+# Apply the relocation across version metadata, package URLs, and docs
+python3 scripts/relocate_repo.py newguy/nlayer
+```
+
+<!-- nanolayer:lineage:start -->
+- **Current repository**: [mamanakis/nanolayer](https://github.com/mamanakis/nanolayer)
+- **Upstream lineage**: [devcontainers-extra/nanolayer](https://github.com/devcontainers-extra/nanolayer) -> [mamanakis/nanolayer](https://github.com/mamanakis/nanolayer)
+<!-- nanolayer:lineage:end -->

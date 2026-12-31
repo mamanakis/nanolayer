@@ -4,6 +4,7 @@ from importlib.metadata import version
 from nanolayer.utils.github import github_urlopen
 
 OWN_REPO = "mamanakis/nanolayer"
+UPSTREAM_LINEAGE: tuple[str, ...] = ("devcontainers-extra/nanolayer",)
 OWN_PACKAGE = "nanolayer"
 
 

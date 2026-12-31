@@ -53,6 +53,7 @@ dev = [
 Homepage = "https://github.com/mamanakis/nanolayer"
 Repository = "https://github.com/mamanakis/nanolayer"
 Issues = "https://github.com/mamanakis/nanolayer/issues"
+Upstream = "https://github.com/devcontainers-extra/nanolayer"
 
 [project.scripts]
 nanolayer = "nanolayer.__main__:main"

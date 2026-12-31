@@ -50,6 +50,7 @@ flowchart TB
     Utils --> U5["version.py (package & release version)"]
 
     Scripts --> BuildSh["build_binary.sh (Containerized PyInstaller)"]
+    Scripts --> RelocPy["relocate_repo.py (Fork Relocation & Lineage)"]
 
     Tests --> Unit["Offline Unit Tests"]
     Tests --> Harness["helpers.py (Devcontainer CLI Harness)"]
@@ -263,3 +264,4 @@ flowchart TB
 - **Dynamic versioning**: `pyproject.toml` declares `dynamic = ["version"]` backed by `setuptools-scm`. Clean Git tags (e.g., `v0.6.0`, `v0.0.0-rc1`) resolve to PEP 440 versions (`0.6.0`, `0.0.0rc1`) without hardcoding version strings in source files.
 - **Type safety & packaging**: `nanolayer/py.typed` is included via `[tool.setuptools.package-data]` and verified by `tests/test_release_readiness.py`.
 - **Line-ending discipline**: Because contributors may work on Windows, `tests/test_release_readiness.py` explicitly asserts that `scripts/build_binary.sh` and `.devcontainer/setup.sh` retain LF (`\n`) line endings so Linux containers never fail with `CRLF` shebang errors.
+- **Fork relocation & upstream lineage**: `nanolayer/utils/version.py` tracks `OWN_REPO` alongside `UPSTREAM_LINEAGE`. Running `python3 scripts/relocate_repo.py <owner>/<repo>` updates active repository and release URLs across `version.py`, `pyproject.toml`, `README.md`, `.github/ISSUE_TEMPLATE/config.yml`, and docs while appending the previous `OWN_REPO` to `UPSTREAM_LINEAGE` to preserve provenance.

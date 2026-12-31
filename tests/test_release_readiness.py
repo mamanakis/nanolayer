@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 
+from nanolayer.utils.version import OWN_REPO, UPSTREAM_LINEAGE
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 EXPECTED_RELEASE_TARGETS = (
@@ -111,3 +113,27 @@ def test_setuptools_scm_clean_and_prerelease_tag_versions(tmp_path: Path) -> Non
     (tmp_path / "README.md").write_text("# dirty\n", encoding="utf-8")
     dirty_version = setuptools_scm.get_version(root=str(tmp_path))
     assert "+" in dirty_version
+
+
+def test_own_repo_and_upstream_lineage_consistency() -> None:
+    assert "/" in OWN_REPO
+    assert OWN_REPO not in UPSTREAM_LINEAGE
+    assert len(UPSTREAM_LINEAGE) >= 1
+
+    with (REPO_ROOT / "pyproject.toml").open("rb") as f:
+        urls = tomllib.load(f)["project"]["urls"]
+
+    assert urls["Homepage"] == f"https://github.com/{OWN_REPO}"
+    assert urls["Repository"] == f"https://github.com/{OWN_REPO}"
+    assert urls["Issues"] == f"https://github.com/{OWN_REPO}/issues"
+    assert urls["Upstream"] == f"https://github.com/{UPSTREAM_LINEAGE[-1]}"
+
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert f"https://github.com/{OWN_REPO}/releases" in readme
+    for upstream_slug in UPSTREAM_LINEAGE:
+        assert f"https://github.com/{upstream_slug}" in readme
+
+    issue_config = (REPO_ROOT / ".github" / "ISSUE_TEMPLATE" / "config.yml").read_text(
+        encoding="utf-8"
+    )
+    assert f"https://github.com/{OWN_REPO}/security/advisories/new" in issue_config
