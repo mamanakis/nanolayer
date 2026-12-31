@@ -30,16 +30,18 @@
 - [x] Commit `uv.lock` (keep if adopting `uv`, or remove with `git rm uv.lock` if not needed).
 - [x] Open PR `ci` → `main` to trigger `run-tests.yaml` via `on: pull_request`, apply Section 1 triage if anything fails, merge once green, and run `run-tests.yaml` (`stage=all`) via `workflow_dispatch` from `main`.
 
-### Milestone 2: Coverage Completion & Installer Resilience (In Progress)
+### Milestone 2: Coverage Completion, OS Parity & Installer Resilience (Completed)
 - [x] Add offline unit tests for `devcontainer-feature` (`tests/installers/devcontainer_feature/test_oci_feature_installer.py`).
 - [x] Add Python `"3.13"` to `unit-tests` in `.github/workflows/run-tests.yaml` for full `3.12`–`3.14` parity.
-- [ ] Add a live container integration test for `devcontainer-feature` (`OCIFeatureInstaller`).
-- [ ] Add container-level rollback/401-fallback integration assertions and APT/APK network retry flags if cloud runs show mirror flakiness.
+- [x] Implement full OS-level parity across `LinuxInformationDesk`, `apk` (Alpine + Wolfi/Chainguard), `dnf` (RHEL/Fedora/Amazon/Azure/Mariner/Photon + `microdnf`/`tdnf`/`yum` + weak-deps disabled), `pacman` (Arch/Manjaro), `zypper` (openSUSE/SLES/BCI), `.xz` decompression, and HTTP/archive/OCI hardening.
+- [x] Add live GitHub API `401` fallback integration check (`tests/utils/test_github_fallback.py`).
+- [x] Add live container integration tests for `devcontainer-feature`, `pacman`, and `zypper`, and wire them into `tests/helpers.py` and `.github/workflows/run-tests.yaml`.
+- [ ] *(Optional follow-up)* Add APT/APK mirror network retry flags if cloud CI runs ever exhibit mirror flakiness.
 
 ### Milestone 3: Standalone Fork Binary Release Rehearsal (Pre-Release)
 - [x] **Step 1 — Strip PyPI workflow & configure direct tag releases**: `.github/workflows/python-publish.yaml` is removed, `.github/workflows/release-binaries.yaml` triggers directly on `v*` tags across all 4 GNU/musl targets, and `tests/test_release_readiness.py` guards this configuration.
-- [ ] **Step 2 — Cut & push `v0.0.0-rc1` rehearsal tag**: Run `git tag v0.0.0-rc1` and `git push origin v0.0.0-rc1`, and verify `release-binaries.yaml` builds all 4 GNU/musl `.tgz` binaries with clean `0.0.0rc1` version output, passes all 4 bare-container smoke tests, and publishes a GitHub **Pre-release**.
-- [ ] **Step 3 — Clean up rehearsal tag & cut fork releases directly**: Run `gh release delete v0.0.0-rc1 --yes --cleanup-tag && git tag -d v0.0.0-rc1` after verifying `v0.0.0-rc1`. Because upstream is unmaintained, maintain this fork directly as the canonical source and cut versioned `v*` tags straight from the fork without PyPI uploads or upstream PR staging.
+- [x] **Step 2 — Cut & push `v0.0.0-rc1` rehearsal tag**: Run `git tag v0.0.0-rc1` and `git push origin v0.0.0-rc1`, and verify `release-binaries.yaml` builds all 4 GNU/musl `.tgz` binaries with clean `0.0.0rc1` version output, passes all 4 bare-container smoke tests, and publishes a GitHub **Pre-release**.
+- [x] **Step 3 — Clean up rehearsal tag & cut fork releases directly**: Run `gh release delete v0.0.0-rc1 --yes --cleanup-tag && git tag -d v0.0.0-rc1` after verifying `v0.0.0-rc1`. Because upstream is unmaintained, maintain this fork directly as the canonical source and cut versioned `v*` tags straight from the fork without PyPI uploads or upstream PR staging.
 
 ### Milestone 4: Native ARM64 CI & Caching Optimization (Follow-Up)
 - Split `linux/arm64` integration test cases onto native `ubuntu-24.04-arm` GitHub runners instead of QEMU on `ubuntu-latest` to eliminate cross-arch emulation overhead.
@@ -95,7 +97,13 @@ Requires Docker + `@devcontainers/cli` (and `GITHUB_TOKEN` recommended to avoid 
    ```bash
    python -m pytest -m integration -v tests/installers/aptitude
    ```
-5. **`gh_release` (one release pattern at a time)**:
+5. **`dnf`, `pacman`, & `zypper` (Alma/Rocky, Arch, and openSUSE `amd64` containers)**:
+   ```bash
+   python -m pytest -m integration -v tests/installers/dnf
+   python -m pytest -m integration -v tests/installers/pacman
+   python -m pytest -m integration -v tests/installers/zypper
+   ```
+6. **`gh_release` (one release pattern at a time)**:
    ```bash
    python -m pytest -m integration -v tests/installers/gh_release -k "cli/cli"
    python -m pytest -m integration -v tests/installers/gh_release -k "chisel"
@@ -103,11 +111,11 @@ Requires Docker + `@devcontainers/cli` (and `GITHUB_TOKEN` recommended to avoid 
    python -m pytest -m integration -v tests/installers/gh_release -k "alpine"
    python -m pytest -m integration -v tests/installers/gh_release -k "arm64"
    ```
-6. **`devcontainer_feature` (Debian `amd64` OCI feature & cleanup)**:
+7. **`devcontainer_feature` (Debian `amd64` OCI feature & cleanup)**:
    ```bash
    python -m pytest -m integration -v tests/installers/devcontainer_feature
    ```
-7. **Live OCI Registry & GitHub `401` fallback check**:
+8. **Live OCI Registry & GitHub `401` fallback check**:
    ```bash
    python -m pytest -m integration -v tests/utils
    ```

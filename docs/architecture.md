@@ -33,13 +33,15 @@ flowchart TB
     Repo --> Meta["pyproject.toml / docs/ / README.md"]
 
     Pkg --> Entry["__main__.py (Typer CLI entry point)"]
-    Pkg --> CLI["cli/install.py (7 install subcommands)"]
+    Pkg --> CLI["cli/install.py (9 install subcommands)"]
     Pkg --> Inst["installers/"]
     Pkg --> Utils["utils/"]
 
     Inst --> AptGrp["apt_common.py + apt/ + apt_get/ + aptitude/"]
-    Inst --> Apk["apk/ (Alpine)"]
-    Inst --> Dnf["dnf/ (RHEL / Fedora)"]
+    Inst --> Apk["apk/ (Alpine / Wolfi)"]
+    Inst --> Dnf["dnf/ (RHEL / Fedora / RPM)"]
+    Inst --> Pacman["pacman/ (Arch / Manjaro)"]
+    Inst --> Zypper["zypper/ (SUSE / openSUSE)"]
     Inst --> GhRel["gh_release/ (resolvers/ + utils/)"]
     Inst --> Feat["devcontainer_feature/ (oci_feature + installer)"]
 
@@ -72,7 +74,7 @@ flowchart TB
 - **`__main__.py`** defines the root `typer.Typer` application (`pretty_exceptions_show_locals=False, pretty_exceptions_short=False`) and mounts `install_app` under `nanolayer install`.
 - When running inside a frozen PyInstaller binary (`sys.frozen` or missing `__file__`), it sets `_TYPER_STANDARD_TRACEBACK=1` so tracebacks render cleanly without inspecting missing source files.
 - Eager options `--version` and `--release-version` delegate to `nanolayer/utils/version.py` (`importlib.metadata.version` and GitHub tag/release lookup against `mamanakis/nanolayer`).
-- **`cli/install.py`** maps each subcommand (`apt-get`, `apt`, `aptitude`, `apk`, `dnf`, `gh-release`, `devcontainer-feature`) directly to its installer class:
+- **`cli/install.py`** maps each subcommand (`apt-get`, `apt`, `aptitude`, `apk`, `dnf`, `pacman`, `zypper`, `gh-release`, `devcontainer-feature`) directly to its installer class:
   - Package and binary arguments are comma-separated strings split with `.split(",")`.
   - `devcontainer-feature` validates repeatable `--option` and `--env` flags via `_validate_args` (`key=value` required) and strips surrounding matching double quotes via `_key_val_arg_to_dict`.
 
@@ -80,11 +82,13 @@ flowchart TB
 
 | Installer | Target Environment | Key Mechanism | Why Structured This Way |
 |---|---|---|---|
-| **`apt`, `apt_get`, `aptitude`** | Debian / Ubuntu | Shares `apt_install_session()` / `AptInstallSession` (`apt_common.py`) to snapshot `/var/lib/apt/lists`, track temporary packages and PPAs, and roll back in `finally`. | All three Debian frontends share identical cache and PPA lifecycle hazards; centralizing session state avoids drift and guarantees rollback on error. |
-| **`apk`** | Alpine Linux | Preserves and restores `/var/cache/apk` around `apk add`. | Keeps Alpine layers minimal without breaking pre-existing cache state if the base image already had one. |
-| **`dnf`** | RHEL / Fedora / Alma / Rocky / CentOS / Universal Blue | Validates distro via `DnfInstaller.is_rhel_or_fedora_like()` (`/etc/os-release` `ID` / `ID_LIKE`), runs `dnf install -y`, and always executes `dnf clean all` (including on failure). | Prevents silent mis-execution on non-RPM distros and ensures failed installs do not leave behind DNF metadata caches. |
+| **`apt`, `apt_get`, `aptitude`** | Debian / Ubuntu / Raspbian | Shares `apt_install_session()` / `AptInstallSession` (`apt_common.py`) to validate package/PPA tokens, snapshot `/var/lib/apt/lists`, track temporary packages and PPAs, and roll back or remove newly created list directories in `finally`. | All three Debian frontends share identical cache and PPA lifecycle hazards; centralizing session state avoids drift and guarantees rollback on error. |
+| **`apk`** | Alpine / Wolfi / Chainguard | Validates distro via `ApkInstaller.is_apk_based()`, runs `apk add --no-cache`, and preserves/restores `/var/cache/apk` (or removes it if newly created). | Supports both musl (`alpine`) and glibc (`wolfi`/`chainguard`) APK distros without leaving residual cache directories. |
+| **`dnf`** | RHEL / Fedora / Alma / Rocky / CentOS / Amazon Linux / Azure Linux / Mariner / Photon / Universal Blue | Validates distro via `DnfInstaller.is_rhel_or_fedora_like()`, resolves `dnf`, `microdnf`, `tdnf`, or `yum`, disables weak dependencies (`--setopt=install_weak_deps=0` on `dnf`/`microdnf`), and executes `<pkg_manager> clean all` in `finally`. | Handles minimal RPM container variants (`microdnf`, `tdnf`) uniformly and ensures failed installs never leave behind metadata caches. |
+| **`pacman`** | Arch Linux / Manjaro | Validates distro via `PacmanInstaller.is_arch_like()`, snapshots/restores `/var/lib/pacman/sync`, runs `pacman -Sy --noconfirm --needed`, and cleans `/var/cache/pacman/pkg/*` in `finally`. | Keeps rolling-release Arch layers minimal while preserving any pre-existing sync database state. |
+| **`zypper`** | openSUSE / SLES / SUSE BCI | Validates distro via `ZypperInstaller.is_suse_like()`, runs `zypper --non-interactive install --no-recommends`, and executes `zypper --non-interactive clean --all` in `finally`. | Provides non-interactive, minimal-layer parity for SUSE family images. |
 | **`gh_release`** | Any Linux (`glibc` or `musl`) | Three-stage pipeline: `ReleaseResolver` -> `AssetResolver` -> `BinaryResolver` + `Archive` / `CompressedFile` utilities. | Separating tag resolution, filename filtering, and archive extraction makes complex heuristics independently testable offline. |
-| **`devcontainer_feature`** | Any Linux container | `OCIFeature` downloads/extracts the OCI layer via `OCIRegistry`; `OCIFeatureInstaller` merges option defaults, resolves `_REMOTE_USER`, propagates `NANOLAYER_*` settings, runs `install.sh`, and writes `/etc/profile.d/nanolayer-<id>.sh`. | Allows Dev Container Features to be consumed standalone inside plain Dockerfiles without requiring the Node-based `@devcontainers/cli` at image build time. |
+| **`devcontainer_feature`** | Any Linux container | `OCIFeature` downloads/extracts the OCI layer via `OCIRegistry`; `OCIFeatureInstaller` merges option defaults, resolves `_REMOTE_USER`, propagates `NANOLAYER_*` settings, verifies `bash` availability, runs `install.sh`, and writes `/etc/profile.d/nanolayer-<id>.sh`. | Allows Dev Container Features to be consumed standalone inside plain Dockerfiles without requiring the Node-based `@devcontainers/cli` at image build time. |
 
 ### 3.3 Key Installer Internals
 
@@ -93,28 +97,28 @@ flowchart TB
 - **Snapshot before mutation**: When `preserve_apt_list=True` (default), `apt_install_session()` backs up `/var/lib/apt/lists` (`cp -p -R`) into a `TemporaryDirectory` before yielding `AptInstallSession`. Restore is never attempted unless the backup succeeded, and is skipped when `--no-preserve-apt-list` is passed.
 - **Idempotent temporary packages**: `ensure_temporary_package()` checks `dpkg -s` first so pre-installed packages are never purged during cleanup.
 - **Safe PPA lifecycle**: `add_ppas()` warns and skips on non-Ubuntu distros unless `--force-ppas-on-non-ubuntu` is set; installs `software-properties-common` (plus `python3-launchpadlib` on Debian) as temporary packages; adds each PPA with `add-apt-repository -y --no-update`; and runs a single `apt-get update -y` afterward so a failed index refresh cannot lose tracked additions.
-- **Reverse-order cleanup & error preservation**: `cleanup()` runs in `finally` to remove added PPAs in reverse order (unless `--no-clean-ppas`), execute `clean_command` (unless `--no-clean-cache`), always purge temporary helper packages (`apt-get -y purge ... --auto-remove`), and restore `/var/lib/apt/lists` (unless `--no-preserve-apt-list`). If installation succeeded and cleanup failed, it raises `ExceptionGroup("APT cleanup failed", failures)`; if installation failed and cleanup also failed, each cleanup error is attached via `install_error.add_note(...)` so the root cause is never masked.
+- **Reverse-order cleanup & error preservation**: `cleanup()` runs in `finally` to remove added PPAs in reverse order (unless `--no-clean-ppas`), execute `clean_command` (unless `--no-clean-cache`), always purge temporary helper packages (`apt-get -y purge ... --auto-remove`), and restore `/var/lib/apt/lists` or delete it if newly created when initially absent (unless `--no-preserve-apt-list`). Input helpers `clean_apt_packages()` and `add_ppas()` also reject empty or leading-`-` arguments before invoking shell commands. If installation succeeded and cleanup failed, it raises `ExceptionGroup("APT cleanup failed", failures)`; if installation failed and cleanup also failed, each cleanup error is attached via `install_error.add_note(...)` so the root cause is never masked.
 
 #### `gh-release` Resolution Pipeline (`nanolayer/installers/gh_release/`)
 
-1. **`ReleaseResolver` (`resolvers/release_resolver.py`)**: Resolves `latest` within the requested tag family (`--release-tag-regex`), excludes drafts and prereleases by default (unless `--prerelease` is passed or no stable release exists in that family), and uses GitHub API metadata via `github_urlopen`.
+1. **`ReleaseResolver` (`resolvers/release_resolver.py`)**: Resolves `latest` or explicit versions within the requested tag family (`--release-tag-regex`), using `git ls-remote --tags` when `git` is present and automatically falling back to the GitHub Releases HTTP API via `github_urlopen` in bare containers without `git`. Excludes drafts and prereleases by default (unless `--prerelease` is passed or no stable release exists in that family).
 2. **`AssetResolver` (`resolvers/asset_resolver.py`)**: Filters release asset filenames using `LinuxInformationDesk` architecture/platform detection (`ARCH_REGEX_MAP`, bitness, OS/ABI rules). Rejects explicit GNU/glibc assets on musl targets (Alpine), ranks glibc/neutral assets ahead of musl on glibc hosts, excludes sidecar/package files, and breaks format-only ties in order: `.tar.gz`/`.tgz` > `.zip` > `.tar.xz`/`.txz` > `.tar.bz2`/`.tbz2`.
-3. **`BinaryResolver` (`resolvers/binary_resolver.py`) & `utils/`**: Uses `Archive` (`TarArchive`, `ZipArchive`) and magic-byte `CompressedFile` (`ZIPFile`, `BZ2File`, `GZFile`) to inspect archive members, exclude non-binary paths (`etc`, `completions`, `man`, `docs`, `share`), and install executables into `--bin-location` (and multi-file libraries into `--lib-location`).
+3. **`BinaryResolver` (`resolvers/binary_resolver.py`) & `utils/`**: Uses `Archive` (`TarArchive`, `ZipArchive` with zip-slip/tar path-traversal protection) and magic-byte `CompressedFile` (`ZIPFile`, `BZ2File`, `GZFile`, `XZFile`) to inspect archive members or decompress standalone binaries, exclude non-binary paths (`etc`, `completions`, `man`, `docs`, `share`), and install executables into `--bin-location` (and multi-file libraries into `--lib-location`).
 
 #### Dev Container Feature Execution (`nanolayer/installers/devcontainer_feature/oci_feature_installer.py`)
 
 - **Privilege & staging**: Checks `LinuxInformationDesk.has_root_privileges()` (raising `NoPremissions` if non-root), downloads and extracts the OCI feature into a `TemporaryDirectory`, and loads `devcontainer-feature.json` via `OCIFeature.load_metadata()`.
 - **Remote user resolution**: Resolves `_REMOTE_USER` and `_REMOTE_USER_HOME` in priority order: explicit `--remote-user` -> `vscode` -> `node` -> `codespace` -> UID `1000` -> UID `0` -> current UID.
 - **Settings & secret propagation**: Reads `NanolayerSettings` to forward `NANOLAYER_VERBOSE`, `NANOLAYER_FORCE_CLI_INSTALLATION`, `NANOLAYER_PROPAGATE_CLI_LOCATION`, and `NANOLAYER_CLI_LOCATION` (defaulting to `sys.executable` when running as a frozen PyInstaller binary so nested features reuse it). Passes `GITHUB_TOKEN`/`GH_TOKEN` via `Invoker.invoke(..., envs=secret_envs)` so tokens are not printed in the command line.
-- **Shell execution & profile persistence**: Runs `./install.sh` via `bash -i +H` (interactive so rc environment variables load, `+H` to disable history expansion, `-x` when verbose). Persists `feature.containerEnv` exports idempotently to `/etc/profile.d/nanolayer-<feature.id>.sh` and optionally executes `feature.entrypoint` when `--invoke-entrypoint` is set.
+- **Shell execution & profile persistence**: Verifies `bash` is present in `PATH` on Linux (raising an actionable `FileNotFoundError` on minimal images without `bash`), marks staged files executable via POSIX/BusyBox-compatible `chmod -R +x .`, and runs `./install.sh` via `bash -i +H` (interactive so rc environment variables load, `+H` to disable history expansion, `-x` when verbose). Persists `feature.containerEnv` exports idempotently to `/etc/profile.d/nanolayer-<feature.id>.sh` and optionally executes `feature.entrypoint` when `--invoke-entrypoint` is set.
 
 ### 3.4 Shared Utilities (`nanolayer/utils/`)
 
 | Module | Responsibility | Key Design Details |
 |---|---|---|
 | **`invoker.py`** | Shell command execution | Reconfigures `sys.stdout`/`sys.stderr` to UTF-8 (preventing `UnicodeEncodeError` in ASCII container locales), enforces root privileges (`SUDO_UID` or `os.geteuid() == 0`), sets `HISTFILE=/dev/null` and `DEBIAN_FRONTEND=noninteractive`, invokes `bash` (falling back to `/bin/sh`), and streams `stderr` live while attaching tail `stderr` lines to `InvokerException` on failure. |
-| **`linux_information_desk.py`** | Host OS & hardware probing | Parses `/etc/os-release` (`EnvFile`) and `/proc` files (`ProcFile`) without requiring root; normalizes `Architecture`, `Bitness`, and `LinuxReleaseID` (`ID` and `ID_LIKE`). |
-| **`http.py` & `github.py`** | Resilient HTTP & GitHub auth | `urlopen_with_retry()` restricts schemes to `http://`/`https://`, retries HTTP `429, 500, 502, 503, 504` and transient network errors with exponential backoff (`0.5 * 2**attempt`, respecting `Retry-After` up to 5s). `github.py` resolves tokens from `GITHUB_TOKEN`/`GH_TOKEN` or `/run/secrets/*` and retries unauthenticated on HTTP `401`. |
+| **`linux_information_desk.py`** | Host OS & hardware probing | Parses `/etc/os-release` (`EnvFile`) and `/proc` files (`ProcFile`) without requiring root; normalizes `Architecture`, `Bitness`, and `LinuxReleaseID` using whitespace-tokenized `ID` / `ID_LIKE` matching (falling back to `ID` when `ID_LIKE` is blank) across Debian/Ubuntu/Raspbian, Alpine/Wolfi, RHEL/Fedora/Amazon/Azure/Mariner/Photon, openSUSE/SLES, and Arch/Manjaro. |
+| **`http.py` & `github.py`** | Resilient HTTP & GitHub auth | `urlopen_with_retry()` restricts schemes to `http://`/`https://`, validates IDNA hostnames, and retries HTTP `429, 500, 502, 503, 504` (plus `403` with `Retry-After`) and transient network errors with exponential backoff (`0.5 * 2**attempt`, respecting numeric or HTTP-date `Retry-After` up to 5s). `github.py` resolves tokens from `GITHUB_TOKEN`/`GH_TOKEN` or `/run/secrets/*` and retries unauthenticated on HTTP `401`. |
 | **`oci_registry.py`** | OCI Registry v2 client | Parses OCI refs (`parse_oci`), handles `401` `WWW-Authenticate: Bearer` token exchange (`_attempt_request` / `_generate_token`), verifies downloaded layer blobs against their `sha256:` manifest digest (`HashException` on mismatch), and extracts tarballs safely with `filter="tar"`. |
 | **`version.py`** | Self-version reporting | Resolves package version via `importlib.metadata.version("nanolayer")` and release tag against `mamanakis/nanolayer`. |
 
@@ -124,7 +128,7 @@ flowchart TB
 sequenceDiagram
     actor User as Dockerfile / Shell
     participant CLI as nanolayer/__main__.py
-    participant Inst as Installer (apt / dnf / gh_release / feature)
+    participant Inst as Installer (apt / apk / dnf / pacman / zypper / gh_release / feature)
     participant Desk as LinuxInformationDesk
     participant Net as github.py / http.py / oci_registry.py
     participant Sys as Invoker / Filesystem
@@ -132,7 +136,7 @@ sequenceDiagram
     User->>CLI: nanolayer install <installer> <args>
     CLI->>Inst: Dispatch subcommand
 
-    alt Package Manager (apt-get / apt / aptitude / apk / dnf)
+    alt Package Manager (apt-get / apt / aptitude / apk / dnf / pacman / zypper)
         Inst->>Desk: Detect distro (OS_RELEASE_PATH)
         Inst->>Sys: Snapshot cache state (e.g., AptInstallSession)
         Inst->>Sys: Execute package install via Invoker
@@ -161,17 +165,17 @@ The repository uses a **four-tier pytest strategy** controlled by explicit marke
 
 | Tier | Pytest Marker / Command | Docker? | Network? | Purpose |
 |---|---|---|---|---|
-| **1. Offline Unit & Readiness** | `-m "not (integration or packaging or binary)"` | No | No | Fast logic tests for CLI, resolvers, HTTP retries, `AptInstallSession`, `DnfInstaller`, `OCIFeatureInstaller`, and `test_release_readiness.py` static guards. |
+| **1. Offline Unit & Readiness** | `-m "not (integration or packaging or binary)"` | No | No | Fast logic tests for CLI, resolvers, HTTP retries, OS parity (`test_os_parity.py`), `AptInstallSession`, `ApkInstaller`, `DnfInstaller`, `PacmanInstaller`, `ZypperInstaller`, `OCIFeatureInstaller`, and `test_release_readiness.py` static guards. |
 | **2. Packaging** | `-m packaging` (`tests/test_packaging.py`) | No | PyPI extra index | Builds wheel + sdist into `tmp_path`, verifies `LICENSE` bundling, runs `twine check`, uploads to an ephemeral local `pypiserver`, installs into a fresh venv, and runs `nanolayer --version`. Also verifies clean prerelease tag versions (`0.0.0rc1`). |
-| **3. Live & Container Integration** | `-m integration` (`tests/installers/**`, `tests/utils`) | Yes (installers) | Yes | Runs real installers inside target Linux images (`debian`, `ubuntu`, `alpine`, `almalinux`, `rockylinux`) across `linux/amd64` and `linux/arm64`, plus live OCI registry and GitHub `401` fallback checks. |
-| **4. Standalone Binary Smoke** | `-m binary` (`tests/test_binary_smoke.py`) | Yes | Yes | Mounts the frozen PyInstaller binary read-only into a bare container (no Python installed) and runs `--version`, distro package install (`apk`/`dnf`/`apt`), `gh-release` (`upx/upx`), and `devcontainer-feature` (`bash-command`). |
+| **3. Live & Container Integration** | `-m integration` (`tests/installers/**`, `tests/utils`) | Yes (installers) | Yes | Runs real installers inside target Linux images (`debian`, `ubuntu`, `alpine`, `almalinux`, `rockylinux`, `archlinux`, `opensuse`) across `linux/amd64` and `linux/arm64`, plus live OCI registry, `devcontainer-feature`, and GitHub `401` fallback checks. |
+| **4. Standalone Binary Smoke** | `-m binary` (`tests/test_binary_smoke.py`) | Yes | Yes | Mounts the frozen PyInstaller binary read-only into a bare container (no Python installed) and runs `--version`, distro package install (`apk`/`dnf`/`pacman`/`zypper`/`apt`), `gh-release` (`upx/upx`), and `devcontainer-feature` (`bash-command`). |
 
 ### 4.1 Why the Container Harness Uses `@devcontainers/cli` (`tests/helpers.py`)
 
 Instead of maintaining static Dockerfiles for every test case, `execute_current_python_in_container()` dynamically synthesizes a temporary Dev Container Feature (`nanolayer-test-harness`) in a `TemporaryDirectory` and invokes `devcontainer features test`:
 
 1. **Fast path (host site-packages bind mount)**: When the target container image matches the host's Python minor version, host architecture, and is not Alpine (`_needs_native_deps() == False`), the harness bind-mounts both the repo working tree and the host's `site-packages` into `/mnt/<hostname>/...` and sets `PYTHONPATH`. Tests run immediately against local edits with zero `pip install` overhead.
-2. **Native/cross-arch path (`_needs_native_deps() == True`)**: For Alpine (musl), non-matching Python images (e.g., `almalinux:9`, `rockylinux:9`), or cross-architecture runs (`linux/arm64` on `amd64`), host binary wheels are incompatible. The generated `install.sh` automatically bootstraps Python 3.12+ and `pip` using the container's native package manager (`apk`, `apt-get`, or `dnf`) and installs runtime dependencies directly from `pyproject.toml`.
+2. **Native/cross-arch path (`_needs_native_deps() == True`)**: For non-Linux hosts, Alpine (musl), non-matching Python images (e.g., `almalinux:9`, `rockylinux:9`, `archlinux`, `opensuse`), or cross-architecture runs (`linux/arm64` on `amd64`), host binary wheels are incompatible. The generated `install.sh` automatically bootstraps Python 3.12+ and `pip` using the container's native package manager (`apk`, `apt-get`, `dnf`, `pacman`, or `zypper`) and installs runtime dependencies directly from `pyproject.toml`.
 3. **Safe `GITHUB_TOKEN` forwarding**: To prevent GitHub API rate limits without baking tokens into Docker layers, the harness writes `GITHUB_TOKEN` to a temporary `.github_token` file in the bind-mounted repo, exports it inside the container's `test_.sh`, and removes it in a `finally` block.
 
 ```mermaid
@@ -207,7 +211,7 @@ sequenceDiagram
 `scripts/build_binary.sh` is the single entry point used by local developers, `run-tests.yaml`, and `release-binaries.yaml` to build standalone binaries inside a clean container:
 
 - **Target compatibility**:
-  - `glibc` targets build inside `quay.io/pypa/manylinux_2_28_{x86_64,aarch64}` (using `uv` to provision a managed Python 3.14 venv) so the resulting binary links against an older `glibc` baseline and runs across modern Debian, Ubuntu, and RHEL/Fedora distros.
+  - `glibc` targets build inside `quay.io/pypa/manylinux_2_28_{x86_64,aarch64}` (using `uv` to provision a managed Python 3.14 venv) so the resulting binary links against an older `glibc` baseline and runs across modern Debian, Ubuntu, RHEL/Fedora, SUSE, Arch, and Wolfi distros.
   - `musl` targets build inside `python:3.14-alpine` for native Alpine compatibility.
 - **Isolated PyInstaller install**: Builds the wheel (`python -m build --wheel`), installs `"${whl}[binary]"` (pulling only runtime deps + `pyinstaller` from `pyproject.toml`), and runs `pyinstaller --onefile --collect-all nanolayer --copy-metadata nanolayer --specpath build`.
 - **Clean-tag guard**: When `GITHUB_REF_TYPE=tag`, the script executes `./dist/$BINARY_NAME --version` and aborts if the version contains `.dev` or `+` (preventing dirty or untagged builds from being published).

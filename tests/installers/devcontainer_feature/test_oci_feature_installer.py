@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from typing import Optional, Union
 
 import pytest
+from helpers import execute_current_python_in_container, get_container_pythonpath
 
 pytest.importorskip("pydantic")
 
@@ -185,3 +186,34 @@ def test_oci_feature_installer_writes_profile_env_and_invokes_entrypoint(
     profile_script = profile_dir / "nanolayer-sample-feature.sh"
     assert profile_script.is_file()
     assert "export SAMPLE_ENV=sample_val" in profile_script.read_text(encoding="utf-8")
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("image", "docker_platform"),
+    [
+        ("debian:bookworm-slim", "linux/amd64"),
+    ],
+)
+def test_oci_feature_installer_integration(
+    image: str,
+    docker_platform: str,
+) -> None:
+    pythonpath = get_container_pythonpath(image=image, docker_platform=docker_platform)
+    full_test_command = (
+        f"PYTHONPATH={pythonpath} python3 -m nanolayer install devcontainer-feature "
+        "ghcr.io/devcontainers-extra/features/bash-command:1.0.0 "
+        '--option command="touch /tmp/nanolayer-feature-ok" && '
+        "test -f /tmp/nanolayer-feature-ok"
+    )
+
+    assert 0 == execute_current_python_in_container(
+        test_command=full_test_command,
+        image=image,
+        setup_command=(
+            "apt-get update && "
+            "apt-get install -y --no-install-recommends ca-certificates && "
+            "rm -rf /var/lib/apt/lists/*"
+        ),
+        docker_platform=docker_platform,
+    )

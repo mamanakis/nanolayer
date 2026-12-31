@@ -25,7 +25,8 @@ def _host_docker_platform() -> str:
 def _needs_native_deps(image: str, docker_platform: str = "linux/amd64") -> bool:
     host_py = f"python:{sys.version_info.major}.{sys.version_info.minor}"
     return (
-        "alpine" in image.lower()
+        sys.platform != "linux"
+        or "alpine" in image.lower()
         or host_py not in image.lower()
         or docker_platform != _host_docker_platform()
     )
@@ -109,7 +110,7 @@ def _generate_test_feature(
             [
                 f"if ! {py312_check} || ! python3 -m pip --version >/dev/null 2>&1; then",
                 "  if command -v apk >/dev/null 2>&1; then",
-                "    apk add --no-cache python3 py3-pip",
+                "    apk add --no-cache python3 py3-pip || apk add --no-cache python-3.12 py3.12-pip",
                 "  elif command -v apt-get >/dev/null 2>&1; then",
                 "    apt-get update && apt-get install -y --no-install-recommends python3 python3-pip",
                 "  elif command -v dnf >/dev/null 2>&1; then",
@@ -122,6 +123,19 @@ def _generate_test_feature(
                 "      dnf install -y python3 python3-pip",
                 "    fi",
                 "    dnf clean all",
+                "  elif command -v pacman >/dev/null 2>&1; then",
+                "    pacman -Sy --noconfirm --needed python python-pip",
+                "    rm -rf /var/cache/pacman/pkg/*",
+                "  elif command -v zypper >/dev/null 2>&1; then",
+                f"    if {py312_check}; then",
+                "      zypper --non-interactive install --no-recommends python3-pip",
+                "    elif zypper --non-interactive install --no-recommends python312 python312-pip; then",
+                '      ln -sf "$(command -v python3.12)" /usr/local/bin/python3',
+                "      hash -r",
+                "    else",
+                "      zypper --non-interactive install --no-recommends python3 python3-pip",
+                "    fi",
+                "    zypper --non-interactive clean --all",
                 "  else",
                 '    echo "No supported package manager found to install Python 3.12+ and pip" >&2',
                 "    exit 1",

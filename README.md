@@ -6,13 +6,13 @@
 
 ### Standalone Binary (Recommended for Dockerfiles & Devcontainer Features)
 
-Prebuilt standalone Linux binaries are published on [GitHub Releases](https://github.com/mamanakis/nanolayer/releases) for both `glibc` (Debian, Ubuntu, RHEL/Fedora, etc.) and `musl` (Alpine) across `x86_64` and `aarch64`:
+Prebuilt standalone Linux binaries are published on [GitHub Releases](https://github.com/mamanakis/nanolayer/releases) for both `glibc` (Debian, Ubuntu, RHEL/Fedora, SUSE, Arch, Wolfi, etc.) and `musl` (Alpine) across `x86_64` and `aarch64`:
 
 | Target Triple | Architecture | Libc / Distro |
 |:---|:---|:---|
-| `nanolayer-x86_64-unknown-linux-gnu.tgz` | `x86_64` (`amd64`) | `glibc` (Debian, Ubuntu, RHEL, etc.) |
+| `nanolayer-x86_64-unknown-linux-gnu.tgz` | `x86_64` (`amd64`) | `glibc` (Debian, Ubuntu, RHEL, SUSE, Arch, Wolfi, etc.) |
 | `nanolayer-x86_64-unknown-linux-musl.tgz` | `x86_64` (`amd64`) | `musl` (Alpine) |
-| `nanolayer-aarch64-unknown-linux-gnu.tgz` | `aarch64` (`arm64`) | `glibc` (Debian, Ubuntu, RHEL, etc.) |
+| `nanolayer-aarch64-unknown-linux-gnu.tgz` | `aarch64` (`arm64`) | `glibc` (Debian, Ubuntu, RHEL, SUSE, Arch, Wolfi, etc.) |
 | `nanolayer-aarch64-unknown-linux-musl.tgz` | `aarch64` (`arm64`) | `musl` (Alpine) |
 
 ## Why Nanolayer?
@@ -48,7 +48,7 @@ Layer size: **~1.6 MB**
 
 ### 1. GitHub Releases (`gh-release`)
 
-Automatically resolves the latest (or specified) release tag, selects the matching Linux architecture/libc asset, extracts archives or compressed binaries, and installs executables to `/usr/local/bin` (and multi-file libraries to `/usr/local/lib`):
+Automatically resolves the latest (or specified) release tag, selects the matching Linux architecture/libc asset, extracts archives or compressed binaries (`.gz`, `.bz2`, `.xz`, `.zip`), and installs executables to `/usr/local/bin` (and multi-file libraries to `/usr/local/lib`):
 
 ```shell
 # Install a single binary from the latest stable GitHub release
@@ -124,23 +124,52 @@ Key options:
 - `--clean-cache / --no-clean-cache`: Clean downloaded package archives during session cleanup (default: `--clean-cache`).
 - `--preserve-apt-list / --no-preserve-apt-list`: Snapshot and restore `/var/lib/apt/lists` to its pre-run state (default: `--preserve-apt-list`).
 
-### 3. Alpine Packages (`apk`)
+### 3. Alpine / Wolfi Packages (`apk`)
 
-Installs packages cleanly on Alpine Linux while preserving and restoring `/var/cache/apk`:
+Installs packages cleanly with `apk add --no-cache` on Alpine Linux and Wolfi / Chainguard while preserving and restoring `/var/cache/apk` (or removing `/var/cache/apk` if newly created during installation):
 
 ```shell
 nanolayer install apk bash,jq,ca-certificates
 ```
 
-### 4. RHEL / Fedora Packages (`dnf`)
+Key options:
+- `--preserve-apk-cache / --no-preserve-apk-cache`: Snapshot and restore `/var/cache/apk` to its pre-run state (default: `--preserve-apk-cache`).
 
-Installs packages cleanly on RHEL/Fedora-like Linux distributions (RHEL, Fedora, CentOS, Rocky Linux, AlmaLinux, Universal Blue, etc.) and always cleans caches via `dnf clean all`:
+### 4. RHEL / Fedora / RPM Packages (`dnf`)
+
+Installs packages cleanly on RHEL/Fedora-like Linux distributions (RHEL, Fedora, CentOS, Rocky Linux, AlmaLinux, Amazon Linux, Azure Linux / Mariner, Photon OS, Universal Blue, etc.). Automatically selects the available package manager (`dnf`, `microdnf`, `tdnf`, or `yum`), disables weak dependencies (`--setopt=install_weak_deps=0` on `dnf` and `microdnf`), and cleans caches via `<pkg_manager> clean all`:
 
 ```shell
 nanolayer install dnf jq,curl
 ```
 
-### 5. Dev Container Features (`devcontainer-feature`)
+Key options:
+- `--clean-cache / --no-clean-cache`: Clean package manager caches after installation (default: `--clean-cache`).
+
+### 5. Arch Linux / Manjaro Packages (`pacman`)
+
+Installs packages cleanly on Arch Linux and Manjaro with `pacman -Sy --noconfirm --needed`, cleans downloaded package archives in `/var/cache/pacman/pkg`, and restores `/var/lib/pacman/sync` to its pre-run state:
+
+```shell
+nanolayer install pacman jq,curl
+```
+
+Key options:
+- `--clean-cache / --no-clean-cache`: Remove cached package archives from `/var/cache/pacman/pkg` (default: `--clean-cache`).
+- `--preserve-sync-db / --no-preserve-sync-db`: Snapshot and restore `/var/lib/pacman/sync` to its pre-run state (default: `--preserve-sync-db`).
+
+### 6. SUSE / openSUSE Packages (`zypper`)
+
+Installs packages cleanly on openSUSE, SLES, and SUSE BCI distributions with `zypper --non-interactive install --no-recommends` and cleans caches via `zypper --non-interactive clean --all`:
+
+```shell
+nanolayer install zypper jq,curl
+```
+
+Key options:
+- `--clean-cache / --no-clean-cache`: Clean Zypper repositories and package caches after installation (default: `--clean-cache`).
+
+### 7. Dev Container Features (`devcontainer-feature`)
 
 Downloads, configures, and runs any OCI-published [Dev Container Feature](https://containers.dev/features) directly inside a Dockerfile or container:
 
