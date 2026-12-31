@@ -1,4 +1,6 @@
+import importlib.util
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -13,11 +15,20 @@ UPX_SMOKE_VERSION = "v5.0.2"
 
 @pytest.fixture(scope="session")
 def nanolayer_binary() -> Path:
+    if shutil.which("docker") is None:
+        pytest.skip("docker is required for binary smoke tests")
+
     prebuilt = os.environ.get("NANOLAYER_BINARY")
     if prebuilt:
         binary_path = Path(prebuilt).resolve()
         assert binary_path.is_file(), f"NANOLAYER_BINARY not found: {binary_path}"
         return binary_path
+
+    if sys.platform == "win32":
+        pytest.skip("Linux host or NANOLAYER_BINARY is required for container binary smoke tests")
+
+    if importlib.util.find_spec("PyInstaller") is None:
+        pytest.skip("PyInstaller or NANOLAYER_BINARY is required for binary smoke tests")
 
     repo_root = Path(__file__).resolve().parent.parent
     subprocess.run(

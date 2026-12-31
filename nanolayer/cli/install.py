@@ -12,6 +12,7 @@ from nanolayer.installers.devcontainer_feature.oci_feature_installer import (
 )
 from nanolayer.installers.dnf.dnf_installer import DnfInstaller
 from nanolayer.installers.gh_release.gh_release_installer import GHReleaseInstaller
+from nanolayer.installers.pacman.pacman_installer import PacmanInstaller
 
 logger = logging.getLogger(__name__)
 
@@ -141,19 +142,38 @@ def install_aptitude_packages(
 
 @app.command("apk")
 def install_apk_packages(
-    packages: str = typer.Argument(None, help="comma separated list of apk packages")
+    packages: str = typer.Argument(None, help="comma separated list of apk packages"),
+    preserve_apk_cache: bool = True,
 ) -> None:
     ApkInstaller.install(
-        packages=packages.split(","),
+        packages=packages.split(",") if packages else [],
+        preserve_apk_cache=preserve_apk_cache,
     )
 
 
 @app.command("dnf")
 def install_dnf_packages(
     packages: str = typer.Argument(None, help="comma separated list of dnf packages"),
+    clean_cache: bool = True,
 ) -> None:
     DnfInstaller.install(
-        packages=packages.split(","),
+        packages=packages.split(",") if packages else [],
+        clean_cache=clean_cache,
+    )
+
+
+@app.command("pacman")
+def install_pacman_packages(
+    packages: str = typer.Argument(
+        None, help="comma separated list of pacman packages"
+    ),
+    clean_cache: bool = True,
+    preserve_sync_db: bool = True,
+) -> None:
+    PacmanInstaller.install(
+        packages=packages.split(",") if packages else [],
+        clean_cache=clean_cache,
+        preserve_sync_db=preserve_sync_db,
     )
 
 

@@ -3,6 +3,11 @@ import sys
 from typing import Any
 
 import pytest
+
+pytest.importorskip("typer")
+pytest.importorskip("pydantic")
+
+from pathlib import Path
 from typer.testing import CliRunner
 
 from nanolayer.__main__ import app
@@ -99,6 +104,16 @@ def test_apt_installers_honor_clean_ppas_clean_cache_and_preserve_apt_list(
             return 1
         return 0
 
+    orig_exists = Path.exists
+    monkeypatch.setattr(
+        Path,
+        "exists",
+        lambda p: (
+            True
+            if str(p).replace("\\", "/") == "/var/lib/apt/lists"
+            else orig_exists(p)
+        ),
+    )
     monkeypatch.setattr(Invoker, "invoke", staticmethod(_fake_invoke))
 
     AptInstaller.install(
@@ -205,6 +220,16 @@ def test_apt_get_ppa_update_failure_preserves_stderr_and_cleans_up(
                 )
         return 0
 
+    orig_exists = Path.exists
+    monkeypatch.setattr(
+        Path,
+        "exists",
+        lambda p: (
+            True
+            if str(p).replace("\\", "/") == "/var/lib/apt/lists"
+            else orig_exists(p)
+        ),
+    )
     monkeypatch.setattr(Invoker, "invoke", staticmethod(_fake_invoke))
 
     with pytest.raises(Invoker.InvokerException, match="does not have a Release file"):

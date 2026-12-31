@@ -1,4 +1,5 @@
 import unittest
+from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
@@ -26,6 +27,19 @@ class TestAptRollback(unittest.TestCase):
         self.fail_backup = False
         self.fail_on_update_number: int | None = None
         self.update_count = 0
+        orig_exists = Path.exists
+        self.enterContext(
+            patch.object(
+                Path,
+                "exists",
+                autospec=True,
+                side_effect=lambda p: (
+                    True
+                    if str(p).replace("\\", "/") == "/var/lib/apt/lists"
+                    else orig_exists(p)
+                ),
+            )
+        )
         self.enterContext(patch.object(Invoker, "invoke", side_effect=self._invoke))
         self.enterContext(
             patch.object(

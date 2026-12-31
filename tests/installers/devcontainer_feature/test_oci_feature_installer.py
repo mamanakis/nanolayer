@@ -6,6 +6,8 @@ from typing import Optional, Union
 
 import pytest
 
+pytest.importorskip("pydantic")
+
 from nanolayer.installers.devcontainer_feature.models.devcontainer_feature import (
     Feature,
 )

@@ -1,5 +1,9 @@
+import shlex
+from pathlib import Path
+
 import pytest
 
+import nanolayer.installers.apk.apk_installer as apk_mod
 from nanolayer.installers.apk.apk_installer import ApkInstaller
 from nanolayer.utils.invoker import Invoker
 from nanolayer.utils.linux_information_desk import LinuxInformationDesk
@@ -39,3 +43,53 @@ def test_apk_installer_delete_rejects_non_alpine(
 
     with pytest.raises(AssertionError, match="alpine"):
         ApkInstaller.delete(["jq"])
+
+
+def test_apk_installer_install_skips_missing_cache_and_restores_when_present(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(
+        LinuxInformationDesk,
+        "get_release_id",
+        classmethod(
+            lambda cls, id_like=False: LinuxInformationDesk.LinuxReleaseID.alpine
+        ),
+    )
+
+    invoked: list[str] = []
+    monkeypatch.setattr(
+        Invoker,
+        "invoke",
+        staticmethod(lambda command, **kwargs: invoked.append(command) or 0),
+    )
+
+    missing_cache = tmp_path / "missing-apk-cache"
+    monkeypatch.setattr(apk_mod, "APK_CACHE_DIR", str(missing_cache))
+    ApkInstaller.install(["jq", "curl"])
+    assert invoked == ["apk add --no-cache jq curl"]
+
+    invoked.clear()
+    existing_cache = tmp_path / "apk"
+    existing_cache.mkdir()
+    monkeypatch.setattr(apk_mod, "APK_CACHE_DIR", str(existing_cache))
+    ApkInstaller.install(["jq"])
+    assert len(invoked) == 3
+    quoted_cache = shlex.quote(str(existing_cache))
+    assert invoked[0].startswith(f"cp -p -R {quoted_cache} ")
+    assert invoked[1] == "apk add --no-cache jq"
+    assert invoked[2].startswith(f"rm -rf -- {quoted_cache} && mv -- ")
+
+
+def test_apk_installer_install_rejects_empty_packages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        LinuxInformationDesk,
+        "get_release_id",
+        classmethod(
+            lambda cls, id_like=False: LinuxInformationDesk.LinuxReleaseID.alpine
+        ),
+    )
+
+    with pytest.raises(ValueError, match="packages cannot be empty"):
+        ApkInstaller.install(["  ", ""])

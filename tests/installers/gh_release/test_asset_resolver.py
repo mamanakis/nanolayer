@@ -6,6 +6,8 @@ from typing import Optional
 
 import pytest
 
+pytest.importorskip("pydantic")
+
 from nanolayer.installers.gh_release.resolvers.asset_resolver import AssetResolver
 from nanolayer.installers.gh_release.resolvers.release_resolver import ReleaseResolver
 from nanolayer.utils.linux_information_desk import LinuxInformationDesk

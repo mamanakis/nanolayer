@@ -1,3 +1,4 @@
+import importlib.util
 import os
 import socket
 import subprocess
@@ -8,6 +9,19 @@ import zipfile
 from pathlib import Path
 
 import pytest
+
+pytest.importorskip("packaging")
+if importlib.util.find_spec("build.__main__") is None:
+    pytest.skip(
+        "The 'build' package is required for packaging tests",
+        allow_module_level=True,
+    )
+if importlib.util.find_spec("twine") is None:
+    pytest.skip(
+        "The 'twine' package is required for packaging tests",
+        allow_module_level=True,
+    )
+
 from packaging.utils import parse_wheel_filename
 
 pytestmark = pytest.mark.packaging
@@ -30,6 +44,7 @@ def _wait_for_port(port: int, timeout: float = 10.0) -> None:
 
 
 def test_build_upload_and_install_from_local_pypi(tmp_path: Path) -> None:
+    pytest.importorskip("pypiserver")
     repo_root = Path(__file__).resolve().parent.parent
     dist_dir = tmp_path / "dist"
     packages_dir = tmp_path / "packages"

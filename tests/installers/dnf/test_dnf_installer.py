@@ -40,6 +40,7 @@ def test_is_rhel_or_fedora_like(
 
 def test_dnf_install_invokes_install_and_clean(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(DnfInstaller, "is_rhel_or_fedora_like", classmethod(lambda cls: True))
+    monkeypatch.setattr(DnfInstaller, "_resolve_package_manager", staticmethod(lambda: "dnf"))
     invoked_commands: list[str] = []
 
     def fake_invoke(command: str, **kwargs: object) -> str:
@@ -58,6 +59,7 @@ def test_dnf_install_invokes_install_and_clean(monkeypatch: pytest.MonkeyPatch) 
 
 def test_dnf_install_cleans_on_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(DnfInstaller, "is_rhel_or_fedora_like", classmethod(lambda cls: True))
+    monkeypatch.setattr(DnfInstaller, "_resolve_package_manager", staticmethod(lambda: "dnf"))
     invoked_commands: list[str] = []
 
     def fake_invoke(command: str, **kwargs: object) -> str:

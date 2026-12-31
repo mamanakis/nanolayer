@@ -1,6 +1,10 @@
 from typing import Any
 
 import pytest
+
+pytest.importorskip("typer")
+pytest.importorskip("pydantic")
+
 from typer.testing import CliRunner
 
 from nanolayer.__main__ import app

@@ -1,0 +1,73 @@
+import pytest
+
+import nanolayer.installers.dnf.dnf_installer as dnf_mod
+from nanolayer.installers.dnf.dnf_installer import DnfInstaller
+from nanolayer.utils.invoker import Invoker
+from nanolayer.utils.linux_information_desk import LinuxInformationDesk
+
+
+def test_dnf_installer_falls_back_to_microdnf(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        LinuxInformationDesk,
+        "get_release_id",
+        classmethod(
+            lambda cls, id_like=False: LinuxInformationDesk.LinuxReleaseID.rhel
+        ),
+    )
+    monkeypatch.setattr(
+        dnf_mod.shutil,
+        "which",
+        lambda cmd: "/usr/bin/microdnf" if cmd == "microdnf" else None,
+    )
+
+    invoked: list[str] = []
+    monkeypatch.setattr(
+        Invoker,
+        "invoke",
+        staticmethod(lambda command, **kwargs: invoked.append(command) or 0),
+    )
+
+    DnfInstaller.install(["jq", "curl"])
+    assert invoked == ["microdnf install -y jq curl", "microdnf clean all"]
+
+
+def test_dnf_installer_raises_when_neither_dnf_nor_microdnf_exists(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        LinuxInformationDesk,
+        "get_release_id",
+        classmethod(
+            lambda cls, id_like=False: LinuxInformationDesk.LinuxReleaseID.fedora
+        ),
+    )
+    monkeypatch.setattr(dnf_mod.shutil, "which", lambda cmd: None)
+
+    with pytest.raises(FileNotFoundError, match="microdnf"):
+        DnfInstaller.install(["jq"])
+
+
+def test_dnf_installer_preserves_install_error_when_cleanup_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        LinuxInformationDesk,
+        "get_release_id",
+        classmethod(
+            lambda cls, id_like=False: LinuxInformationDesk.LinuxReleaseID.rhel
+        ),
+    )
+    monkeypatch.setattr(dnf_mod.shutil, "which", lambda cmd: f"/usr/bin/{cmd}")
+
+    def _failing_invoke(command: str, **kwargs: object) -> int:
+        if "install" in command:
+            raise RuntimeError("install failed")
+        raise RuntimeError("cleanup failed")
+
+    monkeypatch.setattr(Invoker, "invoke", staticmethod(_failing_invoke))
+
+    with pytest.raises(RuntimeError, match="install failed") as exc_info:
+        DnfInstaller.install(["jq"])
+    assert any("DNF cleanup also failed" in note for note in exc_info.value.__notes__)
