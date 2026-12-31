@@ -54,6 +54,7 @@ def test_shell_scripts_preserve_lf_and_clean_tag_guards() -> None:
         encoding="utf-8"
     )
     assert "--specpath build" in build_script
+    assert "--hidden-import compression.zstd" in build_script
     assert 'if [ "$GITHUB_REF_TYPE" = "tag" ]; then' in build_script
     assert "*.dev*|*+*" in build_script
 
@@ -135,6 +136,8 @@ def test_run_tests_workflow_uses_native_arm64_and_caching() -> None:
     assert "--severity CRITICAL --ignore-unfixed --exit-code 1" in run_tests_wf
     assert "uses: ./.gha-cache-export" in run_tests_wf
     assert "NANOLAYER_DOCKER_CACHE_SCOPE" in run_tests_wf
+    assert "'ci-targets.json'" in run_tests_wf
+    assert "'.github/workflows/release-binaries.yaml'" in run_tests_wf
 
     # Both ARM64 matrix legs must have matching linux/arm64 integration cases.
     pkg_arm64_sources = [

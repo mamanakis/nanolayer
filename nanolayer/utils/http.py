@@ -2,6 +2,7 @@ import email.utils
 import http.client
 import logging
 import math
+import os
 import time
 import urllib.error
 import urllib.parse
@@ -15,6 +16,30 @@ DEFAULT_MAX_RETRIES = 3
 DEFAULT_BACKOFF_SECONDS = 0.5
 MAX_RETRY_AFTER_SECONDS = 5.0
 RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
+
+
+def resolve_http_timeout() -> float:
+    raw = os.environ.get("NANOLAYER_HTTP_TIMEOUT", "").strip()
+    if raw:
+        try:
+            parsed = float(raw)
+            if math.isfinite(parsed) and parsed > 0:
+                return parsed
+        except ValueError:
+            pass
+    return DEFAULT_HTTP_TIMEOUT
+
+
+def resolve_http_retries() -> int:
+    raw = os.environ.get("NANOLAYER_HTTP_RETRIES", "").strip()
+    if raw:
+        try:
+            parsed = int(raw)
+            if parsed >= 0:
+                return parsed
+        except ValueError:
+            pass
+    return DEFAULT_MAX_RETRIES
 
 
 def _is_retryable_http_error(exc: urllib.error.HTTPError) -> bool:
@@ -70,10 +95,12 @@ def _validate_http_url(url: str) -> None:
 def urlopen_with_retry(
     url_or_request: str | urllib.request.Request,
     *,
-    timeout: float = DEFAULT_HTTP_TIMEOUT,
-    max_retries: int = DEFAULT_MAX_RETRIES,
+    timeout: float | None = None,
+    max_retries: int | None = None,
     backoff_seconds: float = DEFAULT_BACKOFF_SECONDS,
 ) -> http.client.HTTPResponse:
+    effective_timeout = resolve_http_timeout() if timeout is None else timeout
+    effective_retries = resolve_http_retries() if max_retries is None else max_retries
     url = (
         url_or_request.full_url
         if isinstance(url_or_request, urllib.request.Request)
@@ -81,15 +108,17 @@ def urlopen_with_retry(
     )
     _validate_http_url(url)
 
-    for attempt in range(max_retries + 1):
+    for attempt in range(effective_retries + 1):
         try:
-            return urllib.request.urlopen(url_or_request, timeout=timeout)  # nosec
+            return urllib.request.urlopen(  # nosec
+                url_or_request, timeout=effective_timeout
+            )
         except UnicodeError as exc:
             raise ValueError(
                 f"invalid URL or redirect target for {url!r}: {exc}"
             ) from exc
         except urllib.error.HTTPError as exc:
-            if not _is_retryable_http_error(exc) or attempt == max_retries:
+            if not _is_retryable_http_error(exc) or attempt == effective_retries:
                 raise
             delay = _retry_delay(attempt, backoff_seconds, exc)
             exc.close()
@@ -98,7 +127,7 @@ def urlopen_with_retry(
                 exc.code,
                 url,
                 attempt + 1,
-                max_retries + 1,
+                effective_retries + 1,
                 delay,
             )
             time.sleep(delay)
@@ -108,7 +137,7 @@ def urlopen_with_retry(
             ConnectionError,
             http.client.HTTPException,
         ) as exc:
-            if attempt == max_retries:
+            if attempt == effective_retries:
                 raise
             delay = _retry_delay(attempt, backoff_seconds)
             logger.warning(
@@ -116,7 +145,7 @@ def urlopen_with_retry(
                 url,
                 exc,
                 attempt + 1,
-                max_retries + 1,
+                effective_retries + 1,
                 delay,
             )
             time.sleep(delay)

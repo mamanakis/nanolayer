@@ -145,3 +145,47 @@ def test_lifecycle_watch_reports_python_eol_alerts_without_mutating_healthy_targ
     assert len(report["alerts"]) == 1
     assert report["alerts"][0]["target"] == "python:3.12"
     assert "3.15" in report["alerts"][0]["recommendation"]
+
+
+def test_fetch_product_cycles_retries_transient_errors(
+    monkeypatch: Any,
+) -> None:
+    import email.message
+    import io
+    import urllib.error
+    import urllib.request
+
+    check_eol = _load_check_eol_module()
+    monkeypatch.setattr(check_eol.time, "sleep", lambda _s: None)
+
+    calls = 0
+
+    class _Resp:
+        def __enter__(self) -> "_Resp":
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            pass
+
+        def read(self) -> bytes:
+            return b'[{"cycle": "3.14", "eol": "2030-10-31"}]'
+
+    def _flaky_urlopen(req: Any, timeout: float = 20.0) -> _Resp:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise urllib.error.HTTPError(
+                req.full_url,
+                503,
+                "Service Unavailable",
+                email.message.Message(),
+                io.BytesIO(b""),
+            )
+        if calls == 2:
+            raise urllib.error.URLError("temporary dns blip")
+        return _Resp()
+
+    monkeypatch.setattr(urllib.request, "urlopen", _flaky_urlopen)
+    cycles = check_eol.fetch_product_cycles("python", backoff_seconds=0.01)
+    assert calls == 3
+    assert cycles == [{"cycle": "3.14", "eol": "2030-10-31"}]

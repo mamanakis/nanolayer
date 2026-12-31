@@ -206,6 +206,9 @@ nanolayer --release-version  # Corresponding GitHub release tag (e.g. v0.6.0)
 | `NANOLAYER_PROPAGATE_CLI_LOCATION` | Propagate `NANOLAYER_CLI_LOCATION` to child feature scripts so nested features reuse the existing binary (default: `1`). |
 | `NANOLAYER_CLI_LOCATION` | Explicit path to a `nanolayer` binary to expose to nested feature scripts. |
 | `NANOLAYER_FORCE_CLI_INSTALLATION` | Force nested feature scripts to download a fresh `nanolayer` binary even if one is already present. |
+| `NANOLAYER_HTTP_TIMEOUT` | Override socket timeout in seconds for GitHub API, release asset, and OCI registry HTTP requests (default: `30`). |
+| `NANOLAYER_HTTP_RETRIES` | Override maximum retry count for transient HTTP `429`/`5xx` and network errors (default: `3`). |
+| `NANOLAYER_NETWORK_RETRIES` | Override transient mirror/DNS retry count for distro package manager commands and APT `Acquire::Retries` (default: `2`, APT `3`). |
 | `NANOLAYER_REPO` | Override the GitHub `owner/repo` queried by `nanolayer --release-version` (default: `mamanakis/nanolayer`). |
 
 ## Development & Testing

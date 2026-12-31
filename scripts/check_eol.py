@@ -2,7 +2,9 @@
 """Check Python and Linux distro targets against endoflife.date and apply safe upgrades."""
 
 import argparse
+import http.client
 import json
+import time
 import urllib.error
 import urllib.request
 from dataclasses import asdict, dataclass
@@ -12,6 +14,9 @@ from typing import Any
 
 ENDOFLIFE_API_TEMPLATE = "https://endoflife.date/api/{product}.json"
 DEFAULT_TIMEOUT_SECONDS = 20.0
+DEFAULT_MAX_RETRIES = 3
+DEFAULT_BACKOFF_SECONDS = 0.5
+RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
 
 
 @dataclass
@@ -56,7 +61,11 @@ def _evaluate_eol(
 
 
 def fetch_product_cycles(
-    product: str, timeout: float = DEFAULT_TIMEOUT_SECONDS
+    product: str,
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    *,
+    max_retries: int = DEFAULT_MAX_RETRIES,
+    backoff_seconds: float = DEFAULT_BACKOFF_SECONDS,
 ) -> list[dict[str, Any]]:
     url = ENDOFLIFE_API_TEMPLATE.format(product=product)
     req = urllib.request.Request(
@@ -66,8 +75,27 @@ def fetch_product_cycles(
             "User-Agent": "nanolayer-lifecycle-watch",
         },
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
-        payload = json.loads(resp.read().decode("utf-8"))
+    payload: Any = None
+    for attempt in range(max_retries + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
+                payload = json.loads(resp.read().decode("utf-8"))
+            break
+        except urllib.error.HTTPError as exc:
+            if exc.code not in RETRYABLE_STATUS_CODES or attempt == max_retries:
+                raise
+            exc.close()
+            time.sleep(backoff_seconds * (2**attempt))
+        except (
+            urllib.error.URLError,
+            TimeoutError,
+            ConnectionError,
+            http.client.HTTPException,
+        ):
+            if attempt == max_retries:
+                raise
+            time.sleep(backoff_seconds * (2**attempt))
+
     if not isinstance(payload, list):
         raise ValueError(f"Unexpected response format for {product!r}")
     return [item for item in payload if isinstance(item, dict)]

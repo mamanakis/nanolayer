@@ -72,7 +72,9 @@ class ApkInstaller:
 
             install_error: BaseException | None = None
             try:
-                Invoker.invoke(command=f"apk add --no-cache {package_args}")
+                Invoker.invoke_with_transient_retry(
+                    f"apk add --no-cache {package_args}"
+                )
             except BaseException as exc:
                 install_error = exc
                 raise

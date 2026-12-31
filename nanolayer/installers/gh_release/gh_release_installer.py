@@ -7,7 +7,9 @@ import shutil
 import tempfile
 import urllib.parse
 import urllib.request
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 from nanolayer.installers.gh_release.resolvers.asset_resolver import AssetResolver
 from nanolayer.installers.gh_release.resolvers.binary_resolver import BinaryResolver
@@ -52,6 +54,48 @@ class GHReleaseInstaller:
         with urlopen_with_retry(request) as response:
             return response.read()
 
+    @staticmethod
+    def _iter_response_chunks(
+        response: Any, chunk_size: int = 65536
+    ) -> Iterator[bytes]:
+        try:
+            chunk = response.read(chunk_size)
+        except TypeError:
+            data = response.read()
+            if data:
+                yield data
+            return
+        while chunk:
+            yield chunk
+            chunk = response.read(chunk_size)
+
+    @classmethod
+    def _stream_asset_to_path(cls, url: str, target: Path) -> None:
+        if not url.startswith(("http://", "https://")):
+            raise ValueError("only http/https links are permitted")
+
+        hostname = (urllib.parse.urlparse(url).hostname or "").lower()
+        try:
+            if hostname == "api.github.com":
+                with (
+                    github_urlopen(
+                        url, extra_headers={"Accept": "application/octet-stream"}
+                    ) as response,
+                    open(target, "wb") as f,
+                ):
+                    for chunk in cls._iter_response_chunks(response):
+                        f.write(chunk)
+            else:
+                request = urllib.request.Request(
+                    url=url, headers={"User-Agent": "nanolayer"}
+                )
+                with urlopen_with_retry(request) as response, open(target, "wb") as f:
+                    for chunk in cls._iter_response_chunks(response):
+                        f.write(chunk)
+        except BaseException:
+            target.unlink(missing_ok=True)
+            raise
+
     @classmethod
     def _download_asset(cls, url: str, target: Path) -> None:
         target = Path(target)
@@ -60,8 +104,12 @@ class GHReleaseInstaller:
 
         target.parent.mkdir(parents=True, exist_ok=True)
 
-        with open(target, "wb") as f:
-            f.write(cls._get_asset(url))
+        if cls.__dict__.get("_get_asset") is not _DEFAULT_GET_ASSET_DESCRIPTOR:
+            with open(target, "wb") as f:
+                f.write(cls._get_asset(url))
+            return
+
+        cls._stream_asset_to_path(url, target)
 
     @classmethod
     def _verify_asset_digest(
@@ -339,3 +387,6 @@ class GHReleaseInstaller:
                         cls._recursive_chmod(
                             final_binary_location, cls.BIN_PERMISSIONS
                         )
+
+
+_DEFAULT_GET_ASSET_DESCRIPTOR = GHReleaseInstaller.__dict__["_get_asset"]

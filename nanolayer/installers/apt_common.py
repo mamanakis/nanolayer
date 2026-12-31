@@ -1,5 +1,6 @@
 """Shared state tracking and cleanup for the Debian-family installers."""
 
+import os
 import shlex
 import tempfile
 import warnings
@@ -11,6 +12,9 @@ from nanolayer.utils.invoker import Invoker
 from nanolayer.utils.linux_information_desk import LinuxInformationDesk
 
 APT_LISTS_DIR = "/var/lib/apt/lists"
+APT_CONF_D_DIR = "/etc/apt/apt.conf.d"
+APT_RETRY_CONF_FILENAME = "99nanolayer-retries"
+DEFAULT_APT_ACQUIRE_RETRIES = 3
 PPA_SUPPORT_PACKAGES: tuple[str, ...] = ("software-properties-common",)
 PPA_SUPPORT_PACKAGES_DEBIAN: tuple[str, ...] = ("python3-launchpadlib",)
 DEBIAN_LIKE_RELEASE_IDS = frozenset(
@@ -62,7 +66,7 @@ class AptInstallSession:
         if Invoker.invoke(f"dpkg -s {name}", raise_on_failure=False) == 0:
             return
         flags = " --no-install-recommends" if no_install_recommends else ""
-        Invoker.invoke(f"apt-get install -y{flags} {name}")
+        Invoker.invoke_with_transient_retry(f"apt-get install -y{flags} {name}")
         self._temporary_packages.append(name)
 
     def add_ppas(
@@ -102,9 +106,11 @@ class AptInstallSession:
         for ppa in cleaned_ppas:
             name = shlex.quote(ppa if ppa.startswith("ppa:") else f"ppa:{ppa}")
             # Update separately so a failed index refresh cannot lose additions.
-            Invoker.invoke(f"add-apt-repository -y --no-update {name}")
+            Invoker.invoke_with_transient_retry(
+                f"add-apt-repository -y --no-update {name}"
+            )
             self._added_ppas.append(name)
-        Invoker.invoke("apt-get update -y")
+        Invoker.invoke_with_transient_retry("apt-get update -y")
 
     def cleanup(
         self, backup: Path | None = None, *, lists_existed: bool = True
@@ -137,6 +143,31 @@ class AptInstallSession:
         return failures
 
 
+def _write_apt_retry_config() -> Path | None:
+    raw = os.environ.get("NANOLAYER_NETWORK_RETRIES", "").strip()
+    retries = DEFAULT_APT_ACQUIRE_RETRIES
+    if raw:
+        try:
+            retries = int(raw)
+        except ValueError:
+            retries = DEFAULT_APT_ACQUIRE_RETRIES
+    if retries <= 0:
+        return None
+
+    conf_dir = Path(APT_CONF_D_DIR)
+    if not conf_dir.is_dir() or not os.access(conf_dir, os.W_OK):
+        return None
+
+    conf_path = conf_dir / APT_RETRY_CONF_FILENAME
+    if conf_path.exists():
+        return None
+    try:
+        conf_path.write_text(f'Acquire::Retries "{retries}";\n', encoding="utf-8")
+        return conf_path
+    except OSError:
+        return None
+
+
 @contextmanager
 def apt_install_session(
     clean_command: str,
@@ -152,6 +183,7 @@ def apt_install_session(
             # Do not attempt a restore unless the backup completed successfully.
             Invoker.invoke(f"cp -p -R {APT_LISTS_DIR} {shlex.quote(tempdir)}")
             backup = Path(tempdir) / "lists"
+        retry_conf = _write_apt_retry_config()
         session = AptInstallSession(
             clean_command,
             clean_ppas=clean_ppas,
@@ -165,6 +197,8 @@ def apt_install_session(
             install_error = exc
             raise
         finally:
+            if retry_conf is not None:
+                retry_conf.unlink(missing_ok=True)
             failures = session.cleanup(backup, lists_existed=lists_existed)
             if failures and install_error is None:
                 raise ExceptionGroup("APT cleanup failed", failures)

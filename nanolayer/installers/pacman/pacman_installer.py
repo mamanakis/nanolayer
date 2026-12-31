@@ -59,8 +59,8 @@ class PacmanInstaller:
 
             install_error: BaseException | None = None
             try:
-                Invoker.invoke(
-                    command=f"pacman -Sy --noconfirm --needed {package_args}"
+                Invoker.invoke_with_transient_retry(
+                    f"pacman -Sy --noconfirm --needed {package_args}"
                 )
             except BaseException as exc:
                 install_error = exc

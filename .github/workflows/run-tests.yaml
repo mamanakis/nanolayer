@@ -43,13 +43,17 @@ jobs:
               - 'nanolayer/**'
               - 'tests/**'
               - 'scripts/**'
-              - '.github/workflows/run-tests.yaml'
+              - 'ci-targets.json'
+              - '.github/dependabot.yml'
+              - '.github/workflows/**'
               - 'pyproject.toml'
             packaging_files:
               - 'nanolayer/__main__.py'
               - 'pyproject.toml'
+              - 'ci-targets.json'
               - 'scripts/build_binary.sh'
               - '.github/workflows/run-tests.yaml'
+              - '.github/workflows/release-binaries.yaml'
               - 'tests/test_binary_smoke.py'
 
   lint-and-typecheck:

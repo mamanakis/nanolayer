@@ -346,3 +346,114 @@ def test_oci_registry_supports_digest_refs_and_reordered_bearer_params(
     bad_ref = "ghcr.io/devcontainers/features/go@sha256:" + ("0" * 64)
     with pytest.raises(OCIRegistry.HashException, match="manifest digest"):
         OCIRegistry.get_manifest(bad_ref)
+
+
+def test_http_env_overrides_and_oci_index_and_ghcr_token_fallback(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    pytest.importorskip("pydantic")
+    import hashlib
+
+    from nanolayer.utils import github as gh_mod
+    from nanolayer.utils import oci_registry as oci_mod
+    from nanolayer.utils.linux_information_desk import LinuxInformationDesk
+    from nanolayer.utils.oci_registry import OCIRegistry
+
+    monkeypatch.setenv("NANOLAYER_HTTP_TIMEOUT", "47.5")
+    monkeypatch.setenv("NANOLAYER_HTTP_RETRIES", "1")
+    seen_timeouts: list[float | None] = []
+
+    def _flaky_urlopen(req: Any, timeout: float | None = None) -> _DummyResponse:
+        seen_timeouts.append(timeout)
+        if len(seen_timeouts) == 1:
+            raise urllib.error.URLError("transient network blip")
+        return _DummyResponse(b"ok")
+
+    monkeypatch.setattr(urllib.request, "urlopen", _flaky_urlopen)
+    monkeypatch.setattr(http_mod.time, "sleep", lambda _s: None)
+    with urlopen_with_retry("https://example.com/item") as resp:
+        assert resp.read() == b"ok"
+    assert seen_timeouts == [47.5, 47.5]
+
+    monkeypatch.setattr(gh_mod, "resolve_github_token", lambda: "ghp_expired")
+    monkeypatch.setattr(oci_mod, "resolve_github_token", lambda: "ghp_expired")
+    token_auth_headers: list[str | None] = []
+
+    def _token_urlopen(req_or_url: Any, **kwargs: Any) -> _DummyResponse:
+        if isinstance(req_or_url, urllib.request.Request):
+            token_auth_headers.append(req_or_url.get_header("Authorization"))
+            raise _make_http_error(req_or_url.full_url, 401)
+        token_auth_headers.append(None)
+        return _DummyResponse(json.dumps({"token": "anon-tok"}).encode("utf-8"))
+
+    monkeypatch.setattr(oci_mod, "urlopen_with_retry", _token_urlopen)
+    tok = OCIRegistry._generate_token(
+        'WWW-Authenticate: Bearer realm="https://ghcr.io/token",service="ghcr.io"'
+    )
+    assert tok == "anon-tok"
+    assert len(token_auth_headers) == 2
+    assert token_auth_headers[0] is not None and token_auth_headers[0].startswith(
+        "Basic "
+    )
+    assert token_auth_headers[1] is None
+
+    monkeypatch.setattr(
+        LinuxInformationDesk,
+        "get_architecture",
+        classmethod(lambda cls: LinuxInformationDesk.Architecture.ARM64),
+    )
+    blob_bytes = b"streamed-layer-payload"
+    blob_digest = f"sha256:{hashlib.sha256(blob_bytes).hexdigest()}"
+    child_manifest = json.dumps(
+        {
+            "layers": [
+                {"mediaType": "application/vnd.in-toto+json", "digest": "sha256:att"},
+                {
+                    "mediaType": "application/vnd.devcontainers.layer.v1+tar",
+                    "digest": blob_digest,
+                },
+            ]
+        }
+    ).encode("utf-8")
+    child_digest = f"sha256:{hashlib.sha256(child_manifest).hexdigest()}"
+    index_manifest = json.dumps(
+        {
+            "manifests": [
+                {
+                    "digest": "sha256:" + ("1" * 64),
+                    "annotations": {
+                        "vnd.docker.reference.type": "attestation-manifest"
+                    },
+                    "platform": {"os": "unknown", "architecture": "unknown"},
+                },
+                {
+                    "digest": "sha256:" + ("2" * 64),
+                    "platform": {"os": "linux", "architecture": "amd64"},
+                },
+                {
+                    "digest": child_digest,
+                    "platform": {"os": "linux", "architecture": "arm64"},
+                },
+            ]
+        }
+    ).encode("utf-8")
+
+    def _index_and_blob_request(
+        url: str, headers: dict[str, str] | None = None
+    ) -> io.BytesIO:
+        if url.endswith("/manifests/latest"):
+            return io.BytesIO(index_manifest)
+        if url.endswith(f"/manifests/{child_digest}"):
+            return io.BytesIO(child_manifest)
+        if url.endswith(f"/blobs/{blob_digest}"):
+            return io.BytesIO(blob_bytes)
+        raise AssertionError(f"unexpected url: {url}")
+
+    monkeypatch.setattr(
+        OCIRegistry, "_attempt_request", staticmethod(_index_and_blob_request)
+    )
+    out_blob = tmp_path / "layer.tgz"
+    OCIRegistry.download_layer(
+        "ghcr.io/org/feature:latest", layer_num=0, output_file=out_blob
+    )
+    assert out_blob.read_bytes() == blob_bytes

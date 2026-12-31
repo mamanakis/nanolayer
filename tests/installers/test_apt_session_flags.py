@@ -274,3 +274,54 @@ def test_apt_installers_reject_empty_and_flag_like_inputs(
     )
     with pytest.raises(ValueError, match="invalid ppa"):
         AptGetInstaller.install(["jq"], ppas=["--remove"])
+
+
+def test_apt_session_writes_and_cleans_ephemeral_retry_conf_and_retries_mirror_503(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from nanolayer.installers import apt_common
+
+    conf_dir = tmp_path / "apt.conf.d"
+    conf_dir.mkdir()
+    monkeypatch.setattr(apt_common, "APT_CONF_D_DIR", str(conf_dir))
+    monkeypatch.setenv("NANOLAYER_NETWORK_RETRIES", "4")
+    monkeypatch.setattr(invoker_mod.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(
+        AptGetInstaller, "is_debian_like", classmethod(lambda cls: True)
+    )
+
+    orig_exists = Path.exists
+    monkeypatch.setattr(
+        Path,
+        "exists",
+        lambda p: (
+            False
+            if str(p).replace("\\", "/") == "/var/lib/apt/lists"
+            else orig_exists(p)
+        ),
+    )
+
+    observed_retry_conf: list[str] = []
+    attempts = 0
+
+    def _flaky_invoke(command: str, raise_on_failure: bool = True) -> int:
+        nonlocal attempts
+        conf_file = conf_dir / apt_common.APT_RETRY_CONF_FILENAME
+        if conf_file.is_file():
+            observed_retry_conf.append(conf_file.read_text(encoding="utf-8"))
+        if command == "apt-get update -y":
+            attempts += 1
+            if attempts == 1:
+                raise Invoker.InvokerException(
+                    command=command,
+                    error="Return Code: 100",
+                    stderr="E: Failed to fetch http://deb.debian.org/... 503 Service Unavailable",
+                )
+        return 0
+
+    monkeypatch.setattr(Invoker, "invoke", staticmethod(_flaky_invoke))
+
+    AptGetInstaller.install(["jq"])
+    assert attempts == 2
+    assert observed_retry_conf and observed_retry_conf[0] == 'Acquire::Retries "4";\n'
+    assert not (conf_dir / apt_common.APT_RETRY_CONF_FILENAME).exists()

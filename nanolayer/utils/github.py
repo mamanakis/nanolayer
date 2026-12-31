@@ -5,7 +5,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from nanolayer.utils.http import DEFAULT_HTTP_TIMEOUT, urlopen_with_retry
+from nanolayer.utils.http import resolve_http_timeout, urlopen_with_retry
 
 logger = logging.getLogger(__name__)
 _unauthenticated_warning_emitted = False
@@ -90,13 +90,14 @@ def github_urlopen(
     url: str,
     extra_headers: dict[str, str] | None = None,
     *,
-    timeout: float = DEFAULT_HTTP_TIMEOUT,
+    timeout: float | None = None,
 ) -> http.client.HTTPResponse:
+    effective_timeout = resolve_http_timeout() if timeout is None else timeout
     headers = get_github_headers(extra_headers, include_auth=True)
     _warn_if_unauthenticated(headers)
     request = urllib.request.Request(url=url, headers=headers)
     try:
-        return urlopen_with_retry(request, timeout=timeout)
+        return urlopen_with_retry(request, timeout=effective_timeout)
     except urllib.error.HTTPError as exc:
         if exc.code == 401 and "Authorization" in headers:
             exc.close()
@@ -107,7 +108,7 @@ def github_urlopen(
             fallback_headers = get_github_headers(extra_headers, include_auth=False)
             fallback_req = urllib.request.Request(url=url, headers=fallback_headers)
             try:
-                return urlopen_with_retry(fallback_req, timeout=timeout)
+                return urlopen_with_retry(fallback_req, timeout=effective_timeout)
             except urllib.error.HTTPError as fallback_exc:
                 _log_if_rate_limited(fallback_exc, url, authenticated=False)
                 raise

@@ -217,3 +217,42 @@ def test_gh_release_verifies_sha256_asset_digest_and_installs_zst_archives(
         lib_location=lib_dir,
     )
     assert (bin_dir / "ztool").read_bytes() == b"#!/bin/sh\necho tar-zst-ok\n"
+
+
+def test_gh_release_streams_asset_chunks_and_cleans_partial_file_on_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import nanolayer.installers.gh_release.gh_release_installer as gh_inst_mod
+
+    payload = b"chunk-1-" * 16384 + b"end"
+    monkeypatch.setattr(
+        gh_inst_mod,
+        "urlopen_with_retry",
+        lambda req, **kw: io.BytesIO(payload),
+    )
+
+    target = tmp_path / "streamed.bin"
+    GHReleaseInstaller._download_asset(
+        "https://objects.githubusercontent.com/a", target
+    )
+    assert target.read_bytes() == payload
+
+    class _BrokenStream:
+        def __enter__(self) -> "_BrokenStream":
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            pass
+
+        def read(self, _size: int = -1) -> bytes:
+            raise OSError("socket reset mid-stream")
+
+    monkeypatch.setattr(
+        gh_inst_mod, "urlopen_with_retry", lambda req, **kw: _BrokenStream()
+    )
+    broken_target = tmp_path / "broken.bin"
+    with pytest.raises(OSError, match="socket reset mid-stream"):
+        GHReleaseInstaller._download_asset(
+            "https://objects.githubusercontent.com/b", broken_target
+        )
+    assert not broken_target.exists()

@@ -46,8 +46,8 @@ class ZypperInstaller:
         package_args = shlex.join(cleaned_packages)
         install_error: BaseException | None = None
         try:
-            Invoker.invoke(
-                command=f"zypper --non-interactive install{recommends_flag} {package_args}"
+            Invoker.invoke_with_transient_retry(
+                f"zypper --non-interactive install{recommends_flag} {package_args}"
             )
         except BaseException as exc:
             install_error = exc

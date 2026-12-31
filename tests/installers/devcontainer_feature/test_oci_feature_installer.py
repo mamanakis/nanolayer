@@ -231,6 +231,51 @@ def test_oci_feature_handles_omitted_defaults_and_escapes_shell_metacharacters(
     assert f"export SPACED_VAR={shlex.quote('hello world $HOME')}" in profile_text
 
 
+def test_oci_feature_selects_payload_layer_when_attestation_layers_present(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from nanolayer.utils.oci_registry import OCIRegistry
+
+    manifest = {
+        "layers": [
+            {
+                "mediaType": "application/vnd.in-toto+json",
+                "digest": "sha256:att",
+            },
+            {
+                "mediaType": "application/vnd.devcontainers.layer.v1+tar",
+                "digest": "sha256:feat",
+            },
+        ]
+    }
+    assert OCIFeature._select_feature_layer_index(manifest) == 1
+
+    captured_download: dict[str, object] = {}
+
+    def _fake_download_layer(
+        oci_input: str, layer_num: int, output_file: str | Path
+    ) -> None:
+        captured_download["layer_num"] = layer_num
+        captured_download["output_file"] = Path(output_file).name
+        Path(output_file).write_bytes(b"tar")
+
+    monkeypatch.setattr(
+        OCIRegistry, "get_manifest", staticmethod(lambda _ref: manifest)
+    )
+    monkeypatch.setattr(
+        OCIRegistry, "download_layer", staticmethod(_fake_download_layer)
+    )
+
+    downloaded_path = OCIFeature.download(
+        "ghcr.io/devcontainers/features/go:1", tmp_path
+    )
+    assert captured_download == {
+        "layer_num": 1,
+        "output_file": "devcontainer-feature.tgz",
+    }
+    assert Path(downloaded_path).is_file()
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize(
     ("image", "docker_platform"),

@@ -36,7 +36,7 @@
 - [x] Implement full OS-level parity across `LinuxInformationDesk`, `apk` (Alpine + Wolfi/Chainguard), `dnf` (RHEL/Fedora/Amazon/Azure/Mariner/Photon + `microdnf`/`tdnf`/`yum` + weak-deps disabled), `pacman` (Arch/Manjaro), `zypper` (openSUSE/SLES/BCI), `.xz` decompression, and HTTP/archive/OCI hardening.
 - [x] Add live GitHub API `401` fallback integration check (`tests/utils/test_github_fallback.py`).
 - [x] Add live container integration tests for `devcontainer-feature`, `pacman`, and `zypper`, and wire them into `tests/helpers.py` and `.github/workflows/run-tests.yaml`.
-- [ ] *(Optional follow-up)* Add APT/APK mirror network retry flags if cloud CI runs ever exhibit mirror flakiness.
+- [x] Add ephemeral APT `Acquire::Retries` config and cross-distro transient mirror/network retry (`Invoker.invoke_with_transient_retry`).
 
 ### Milestone 3: Standalone Fork Binary Release Rehearsal (Pre-Release)
 - [x] **Step 1 — Strip PyPI workflow & configure direct tag releases**: `.github/workflows/python-publish.yaml` is removed, `.github/workflows/release-binaries.yaml` triggers directly on `v*` tags across all 4 GNU/musl targets, and `tests/test_release_readiness.py` guards this configuration.

@@ -43,6 +43,8 @@ def nanolayer_binary() -> Path:
             "nanolayer",
             "--copy-metadata",
             "nanolayer",
+            "--hidden-import",
+            "compression.zstd",
             "--specpath",
             str(repo_root / "build"),
             "--clean",

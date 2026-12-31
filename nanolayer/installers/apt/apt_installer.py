@@ -47,13 +47,13 @@ class AptInstaller:
             clean_cache=clean_cache,
             preserve_apt_list=preserve_apt_list,
         ) as session:
-            Invoker.invoke("apt update -y")
+            Invoker.invoke_with_transient_retry("apt update -y")
             if ppas:
                 session.add_ppas(
                     ppas,
                     is_ubuntu=AptGetInstaller.is_ubuntu(),
                     force_on_non_ubuntu=force_ppas_on_non_ubuntu,
                 )
-            Invoker.invoke(
+            Invoker.invoke_with_transient_retry(
                 f"apt install -y --no-install-recommends {package_args}"
             )

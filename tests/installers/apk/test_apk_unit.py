@@ -204,3 +204,36 @@ def test_apk_installer_supports_wolfi_and_cleans_newly_created_cache(
         "apk add --no-cache jq",
         f"rm -rf -- {shlex.quote(str(cache_dir))}",
     ]
+
+
+def test_apk_installer_retries_transient_mirror_error_only(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from nanolayer.utils import invoker as invoker_mod
+
+    monkeypatch.setattr(
+        LinuxInformationDesk,
+        "get_release_id",
+        classmethod(
+            lambda cls, id_like=False: LinuxInformationDesk.LinuxReleaseID.alpine
+        ),
+    )
+    monkeypatch.setattr(apk_mod, "APK_CACHE_DIR", str(tmp_path / "no-cache"))
+    monkeypatch.setattr(invoker_mod.time, "sleep", lambda _s: None)
+
+    calls = 0
+
+    def _transient_then_ok(command: str, **kwargs: object) -> int:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise Invoker.InvokerException(
+                command=command,
+                error="Return Code: 1",
+                stderr="WARNING: fetching https://dl-cdn.alpinelinux.org/alpine/APKINDEX.tar.gz: temporary error (try again later)",
+            )
+        return 0
+
+    monkeypatch.setattr(Invoker, "invoke", staticmethod(_transient_then_ok))
+    ApkInstaller.install(["jq"])
+    assert calls == 2

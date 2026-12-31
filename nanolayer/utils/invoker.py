@@ -1,11 +1,16 @@
 import io
+import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
 import threading
+import time
 from collections import deque
 from typing import IO
+
+logger = logging.getLogger(__name__)
 
 # Some processes print UTF-8 while container stdout/stderr may default to ASCII,
 # causing UnicodeEncodeError without explicit UTF-8 reconfiguration.
@@ -15,6 +20,8 @@ if isinstance(sys.stderr, io.TextIOWrapper):
     sys.stderr.reconfigure(encoding="utf-8")
 
 MAX_CAPTURED_STDERR_LINES = 25
+DEFAULT_NETWORK_RETRIES = 2
+DEFAULT_NETWORK_BACKOFF_SECONDS = 1.0
 
 
 class Invoker:
@@ -115,3 +122,67 @@ class Invoker:
             raise exc
 
         return returncode
+
+    TRANSIENT_STDERR_REGEX = re.compile(
+        r"(?i)(?:temporary error"
+        r"|temporary failure in name resolution"
+        r"|could not resolve host"
+        r"|name or service not known"
+        r"|connection timed out"
+        r"|operation timed out"
+        r"|tls handshake timeout"
+        r"|connection reset by peer"
+        r"|network is unreachable"
+        r"|failed to retrieve some files"
+        r"|cannot download repomd\.xml"
+        r"|\b(?:429|502|503|504)\b[^\n]*(?:too many requests|bad gateway|service unavailable|gateway time-?out))"
+    )
+
+    @staticmethod
+    def _resolve_network_retries() -> int:
+        raw = os.environ.get("NANOLAYER_NETWORK_RETRIES", "").strip()
+        if raw:
+            try:
+                parsed = int(raw)
+                if parsed >= 0:
+                    return parsed
+            except ValueError:
+                pass
+        return DEFAULT_NETWORK_RETRIES
+
+    @classmethod
+    def _is_transient_error(cls, details: str) -> bool:
+        return cls.TRANSIENT_STDERR_REGEX.search(details) is not None
+
+    @classmethod
+    def invoke_with_transient_retry(
+        cls,
+        command: str,
+        *,
+        max_retries: int | None = None,
+        backoff_seconds: float = DEFAULT_NETWORK_BACKOFF_SECONDS,
+    ) -> int:
+        effective_retries = (
+            cls._resolve_network_retries() if max_retries is None else max_retries
+        )
+        for attempt in range(effective_retries + 1):
+            try:
+                return cls.invoke(command)
+            except cls.InvokerException as exc:
+                combined = f"{exc.error}\n{exc.stderr}"
+                if attempt >= effective_retries or not cls._is_transient_error(
+                    combined
+                ):
+                    raise
+                delay = backoff_seconds * (2**attempt)
+                logger.warning(
+                    "Transient network/mirror failure while running %r "
+                    "(attempt %d/%d); retrying in %.2fs",
+                    command,
+                    attempt + 1,
+                    effective_retries + 1,
+                    delay,
+                )
+                time.sleep(delay)
+
+        raise AssertionError("unreachable")

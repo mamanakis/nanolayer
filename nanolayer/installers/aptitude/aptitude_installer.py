@@ -36,7 +36,7 @@ class AptitudeInstaller:
             clean_cache=clean_cache,
             preserve_apt_list=preserve_apt_list,
         ) as session:
-            Invoker.invoke("apt-get update -y")
+            Invoker.invoke_with_transient_retry("apt-get update -y")
             session.ensure_temporary_package("aptitude", no_install_recommends=True)
             session.clean_command = "aptitude clean"
             if ppas:
@@ -45,6 +45,6 @@ class AptitudeInstaller:
                     is_ubuntu=AptGetInstaller.is_ubuntu(),
                     force_on_non_ubuntu=force_ppas_on_non_ubuntu,
                 )
-            Invoker.invoke(
+            Invoker.invoke_with_transient_retry(
                 f"aptitude install -y {package_args}"
             )
