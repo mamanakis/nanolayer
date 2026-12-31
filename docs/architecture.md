@@ -175,7 +175,7 @@ The repository uses a **four-tier pytest strategy** controlled by explicit marke
 Instead of maintaining static Dockerfiles for every test case, `execute_current_python_in_container()` dynamically synthesizes a temporary Dev Container Feature (`nanolayer-test-harness`) in a `TemporaryDirectory` and invokes `devcontainer features test`:
 
 1. **Fast path (host site-packages bind mount)**: When the target container image matches the host's Python minor version, host architecture, and is not Alpine (`_needs_native_deps() == False`), the harness bind-mounts both the repo working tree and the host's `site-packages` into `/mnt/<hostname>/...` and sets `PYTHONPATH`. Tests run immediately against local edits with zero `pip install` overhead.
-2. **Native/cross-arch path (`_needs_native_deps() == True`)**: For non-Linux hosts, Alpine (musl), non-matching Python images (e.g., `almalinux:9`, `rockylinux:9`, `archlinux`, `opensuse`), or cross-architecture runs (`linux/arm64` on `amd64`), host binary wheels are incompatible. The generated `install.sh` automatically bootstraps Python 3.12+ and `pip` using the container's native package manager (`apk`, `apt-get`, `dnf`, `pacman`, or `zypper`) and installs runtime dependencies directly from `pyproject.toml`.
+2. **Native/cross-arch path (`_needs_native_deps() == True`)**: For non-Linux hosts, Alpine (musl), non-matching Python images (e.g., `almalinux:9`, `rockylinux:9`, `archlinux`, `opensuse`), or cross-architecture runs (`linux/arm64` on `amd64`), host binary wheels are incompatible. In CI (`NANOLAYER_DOCKER_CACHE_SCOPE`), `_prepare_cached_base_image()` prebuilds and deduplicates a bootstrapped Python 3.12+ and runtime-wheel image via `docker buildx build --load` backed by GitHub Actions layer caching (`type=gha`); otherwise, the generated `install.sh` bootstraps Python 3.12+ and `pip` directly from `pyproject.toml`.
 3. **Safe `GITHUB_TOKEN` forwarding**: To prevent GitHub API rate limits without baking tokens into Docker layers, the harness writes `GITHUB_TOKEN` to a temporary `.github_token` file in the bind-mounted repo, exports it inside the container's `test_.sh`, and removes it in a `finally` block.
 
 ```mermaid
@@ -226,7 +226,7 @@ The repository consolidates automation into three focused workflows under `.gith
 
 | Workflow | Triggers | Purpose & Key Design Choices |
 |---|---|---|
-| **`run-tests.yaml`** (`Tests`) | `pull_request`, `push` (`main`), `workflow_dispatch` (`stage`) | Primary CI gate. Uses `dorny/paths-filter` (`changes` job) so docs-only PRs skip expensive test runs, while `workflow_dispatch` bypasses path filtering and lets maintainers re-run individual stages (`all`, `lint-unit`, `packaging-registry`, `integration`, `binary`). |
+| **`run-tests.yaml`** (`Tests`) | `pull_request`, `push` (`main`), `workflow_dispatch` (`stage`) | Primary CI gate. Uses `dorny/paths-filter` (`changes` job) so docs-only PRs skip expensive test runs, caches Python `pip` wheels on all `setup-python` steps, splits `linux/amd64` (`ubuntu-latest`) and `linux/arm64` (`ubuntu-24.04-arm`) integration suites onto native runners without QEMU, and caches bootstrapped test-container layers via Buildx (`type=gha`). |
 | **`release-binaries.yaml`** (`Release Binaries`) | `push` (`tags: v*`), `workflow_dispatch` | Builds all 4 Linux target triples on **native** `ubuntu-24.04` (`x86_64`) and `ubuntu-24.04-arm` (`aarch64`) runners (avoiding QEMU emulation overhead), smoke-tests every archive in a matching bare container (`ubuntu:24.04`, `debian:bookworm-slim`, `alpine:3.21`), and publishes a GitHub Release via `softprops/action-gh-release` (auto-flagging prereleases when the tag contains `-`). No PyPI upload is performed; this fork distributes binaries directly via GitHub Releases. |
 | **`pinact.yaml`** (`Pin GitHub Actions`) | `pull_request` (`.github/workflows/**`), monthly `schedule`, `workflow_dispatch` | Enforces SHA-pinned actions (`pinact run --check`) on PRs and opens/updates an automated `chore/pinact-update` PR monthly (`pinact run -u`) using `PINACT_TOKEN`. |
 | **`dependabot.yml`** | Monthly schedule | Opens PRs for `pip` (`pyproject.toml`) and `github-actions` updates. |
@@ -242,7 +242,7 @@ flowchart TB
         Filter -->|"relevant_files or stage=lint-unit"| UnitJ["unit-tests (Py 3.12, 3.13, 3.14)"]
         Filter -->|"relevant_files or stage=packaging-registry"| PackJ["packaging-test (Py 3.12, 3.14)"]
         Filter -->|"relevant_files or stage=packaging-registry"| RegJ["registry-integration (tests/utils)"]
-        Filter -->|"relevant_files or stage=integration"| IntJ["run-tests (Docker + QEMU arm64:<br/>pkg-managers & gh-release-and-feature)"]
+        Filter -->|"relevant_files or stage=integration"| IntJ["run-tests (Native amd64 & ubuntu-24.04-arm + GHA layer cache:<br/>pkg-managers & gh-release-and-feature)"]
         Filter -->|"main / packaging_files / stage=binary"| BinJ["binary-smoke-test (Bookworm build + bare-container smoke)"]
     end
 

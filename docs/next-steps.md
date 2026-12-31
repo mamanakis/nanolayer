@@ -16,7 +16,7 @@
 2. **Docker / GitHub API / distro mirror failures in `run-tests`**:
    - **GitHub `403`/`429` rate limit**: Verify `GITHUB_TOKEN` is populated and forwarded into the container environment.
    - **Transient `apt-get` / `apk` mirror `5xx` or connection reset**: Re-run just the integration stage via `gh workflow run run-tests.yaml -f stage=integration`; if recurring, add `Acquire::Retries "3"` / `--retries` in the installer layer.
-   - **QEMU `linux/arm64` hang or timeout**: Isolate `arm64` tests (`-k "arm64"`) and consider moving `arm64` jobs to native `ubuntu-24.04-arm` runners (already proven in `release-binaries.yaml`).
+   - **ARM64 vs AMD64 isolation**: `linux/arm64` integration cases (`-k "arm64"`) run natively on `ubuntu-24.04-arm` runners, while `linux/amd64` cases (`-k "not arm64"`) run on `ubuntu-latest`.
 3. **Packaging or binary smoke failure (`packaging-test` / `binary-smoke-test`)**:
    - Check the resolved versions of `setuptools`, `wheel`, `pyinstaller`, `pydantic`, and `typer` in the workflow's `pip install` output against `pyproject.toml` bounds; reproduce fast via `gh workflow run run-tests.yaml -f stage=binary` or `stage=packaging-registry`.
 
@@ -43,9 +43,9 @@
 - [x] **Step 2 — Cut & push `v0.0.0-rc1` rehearsal tag**: Run `git tag v0.0.0-rc1` and `git push origin v0.0.0-rc1`, and verify `release-binaries.yaml` builds all 4 GNU/musl `.tgz` binaries with clean `0.0.0rc1` version output, passes all 4 bare-container smoke tests, and publishes a GitHub **Pre-release**.
 - [x] **Step 3 — Clean up rehearsal tag & cut fork releases directly**: Run `gh release delete v0.0.0-rc1 --yes --cleanup-tag && git tag -d v0.0.0-rc1` after verifying `v0.0.0-rc1`. Because upstream is unmaintained, maintain this fork directly as the canonical source and cut versioned `v*` tags straight from the fork without PyPI uploads or upstream PR staging.
 
-### Milestone 4: Native ARM64 CI & Caching Optimization (Follow-Up)
-- Split `linux/arm64` integration test cases onto native `ubuntu-24.04-arm` GitHub runners instead of QEMU on `ubuntu-latest` to eliminate cross-arch emulation overhead.
-- Add `actions/setup-python` pip caching and Docker layer caching in `run-tests.yaml` to shave setup time off every run.
+### Milestone 4: Native ARM64 CI & Caching Optimization (Completed)
+- [x] Split `linux/arm64` integration test cases onto native `ubuntu-24.04-arm` GitHub runners instead of QEMU on `ubuntu-latest` to eliminate cross-arch emulation overhead.
+- [x] Add `actions/setup-python` pip caching and Docker Buildx GitHub Actions layer caching (`type=gha`) in `run-tests.yaml` and `tests/helpers.py` to shave setup time off every run.
 
 ---
 
@@ -129,4 +129,4 @@ NANOLAYER_BINARY="$PWD/dist/nanolayer" python -m pytest -m binary -s -v tests/te
 
 ### Stage 5: Push & Cloud CI Verification
 - Review `git diff` / `git status`, stage workflow and documentation updates, commit on `ci`, and push to GitHub.
-- Open a PR `ci` → `main` (or dispatch `.github/workflows/run-tests.yaml` from `main`) so it runs the path-filtered Python 3.12–3.14 + QEMU `arm64` suite in the cloud.
+- Open a PR `ci` → `main` (or dispatch `.github/workflows/run-tests.yaml` from `main`) so it runs the path-filtered Python 3.12–3.14 + native `amd64`/`ubuntu-24.04-arm` cached suite in the cloud.

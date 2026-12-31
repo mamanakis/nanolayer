@@ -2,7 +2,9 @@ import shutil
 import subprocess
 import tomllib
 from pathlib import Path
+from types import SimpleNamespace
 
+import helpers
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -111,3 +113,80 @@ def test_setuptools_scm_clean_and_prerelease_tag_versions(tmp_path: Path) -> Non
     (tmp_path / "README.md").write_text("# dirty\n", encoding="utf-8")
     dirty_version = setuptools_scm.get_version(root=str(tmp_path))
     assert "+" in dirty_version
+
+
+def test_run_tests_workflow_uses_native_arm64_and_caching() -> None:
+    run_tests_wf = (
+        REPO_ROOT / ".github" / "workflows" / "run-tests.yaml"
+    ).read_text(encoding="utf-8")
+
+    assert "docker/setup-qemu-action" not in run_tests_wf
+    assert 'runner: "ubuntu-24.04-arm"' in run_tests_wf
+    assert 'runner: "ubuntu-latest"' in run_tests_wf
+    assert 'pytest_filter: "arm64"' in run_tests_wf
+    assert 'pytest_filter: "not arm64"' in run_tests_wf
+    assert run_tests_wf.count('cache: "pip"') == 6
+    assert run_tests_wf.count('cache-dependency-path: "pyproject.toml"') == 6
+    assert "uses: ./.gha-cache-export" in run_tests_wf
+    assert "NANOLAYER_DOCKER_CACHE_SCOPE" in run_tests_wf
+
+    # Both ARM64 matrix legs must have matching linux/arm64 integration cases.
+    pkg_arm64_sources = [
+        p.read_text(encoding="utf-8")
+        for sub in ("apk", "apt_get")
+        for p in (REPO_ROOT / "tests" / "installers" / sub).glob("test_*.py")
+    ]
+    gh_arm64_sources = [
+        p.read_text(encoding="utf-8")
+        for p in (REPO_ROOT / "tests" / "installers" / "gh_release").glob("test_*.py")
+    ]
+    assert any("linux/arm64" in src for src in pkg_arm64_sources)
+    assert any("linux/arm64" in src for src in gh_arm64_sources)
+
+
+def test_prepare_cached_base_image_uses_gha_cache_and_deduplicates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(helpers, "_PREPARED_BASE_IMAGES", set())
+    monkeypatch.setenv("NANOLAYER_DOCKER_CACHE_SCOPE", "pkg-managers-amd64")
+    monkeypatch.setenv("ACTIONS_RUNTIME_TOKEN", "secret-token")
+    monkeypatch.setenv("ACTIONS_CACHE_URL", "https://cache.example.invalid/")
+
+    commands: list[list[str]] = []
+
+    def _fake_run(cmd: list[str], check: bool = False) -> SimpleNamespace:
+        commands.append(cmd)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(helpers.subprocess, "run", _fake_run)
+
+    first_tag = helpers._prepare_cached_base_image(
+        "debian:bookworm-slim", "linux/amd64", ["pydantic>=2.0"]
+    )
+    second_tag = helpers._prepare_cached_base_image(
+        "debian:bookworm-slim", "linux/amd64", ["pydantic>=2.0"]
+    )
+
+    assert first_tag is not None and first_tag.startswith("nanolayer-ci-base:")
+    assert second_tag == first_tag
+    assert len(commands) == 1
+    assert "--cache-from" in commands[0]
+    assert "--cache-to" in commands[0]
+    assert any(arg.startswith("type=gha,scope=") for arg in commands[0])
+
+    # Fallback without GHA cache flags when the cache backend errors once.
+    monkeypatch.setattr(helpers, "_PREPARED_BASE_IMAGES", set())
+    commands.clear()
+
+    def _flaky_cache_run(cmd: list[str], check: bool = False) -> SimpleNamespace:
+        commands.append(cmd)
+        return SimpleNamespace(returncode=1 if "--cache-to" in cmd else 0)
+
+    monkeypatch.setattr(helpers.subprocess, "run", _flaky_cache_run)
+    recovered_tag = helpers._prepare_cached_base_image(
+        "alpine:3.21", "linux/arm64", ["typer>=0.31.0"]
+    )
+    assert recovered_tag is not None
+    assert len(commands) == 2
+    assert "--cache-to" in commands[0]
+    assert "--cache-to" not in commands[1]
