@@ -1,5 +1,5 @@
 {
-    "image": "mcr.microsoft.com/devcontainers/python:3.14-bookworm",
+    "image": "mcr.microsoft.com/devcontainers/python:3.14",
     "customizations": {
         "vscode": {
             "extensions": [
@@ -20,7 +20,7 @@
             "moby": false
         },
         "ghcr.io/devcontainers/features/common-utils:2": {},
-        "ghcr.io/devcontainers-extra/features/shellcheck:1": {},
+        "ghcr.io/mamanakis/devcontainers-features/shellcheck:1": {},
         "ghcr.io/devcontainers/features/github-cli:1": {}
     },
     "postCreateCommand": "/bin/bash -ex ./.devcontainer/setup.sh > postCreateCommand.log"

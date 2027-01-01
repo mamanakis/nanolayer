@@ -1,0 +1,51 @@
+{
+    "id": "go-package",
+    "version": "1.0.0",
+    "name": "Go Module CLI Package (via nanolayer)",
+    "documentationURL": "https://github.com/mamanakis/nanolayer/tree/main/docs/templates/devcontainer-feature-go-package",
+    "description": "Bootstraps Go if missing and installs Go CLI binaries via 'go install' with sanitized non-root compilation, stripped debug symbols, and zero residual GOMODCACHE/GOCACHE bloat.",
+    "options": {
+        "package": {
+            "type": "string",
+            "proposals": [
+                "golang.org/x/tools/gopls",
+                "mvdan.cc/sh/v3/cmd/shfmt",
+                "github.com/go-delve/delve/cmd/dlv"
+            ],
+            "default": "",
+            "description": "Comma-separated Go module package paths to build and install via 'go install' (leave empty to bootstrap the Go toolchain only)."
+        },
+        "version": {
+            "type": "string",
+            "proposals": [
+                "latest"
+            ],
+            "default": "latest",
+            "description": "Module version or tag appended as '<package>@<version>' when an entry omits an explicit '@<version>' suffix."
+        },
+        "gobin": {
+            "type": "string",
+            "default": "/usr/local/bin",
+            "description": "Target directory for compiled Go executables (persisted on PATH)."
+        },
+        "stripSymbols": {
+            "type": "boolean",
+            "default": true,
+            "description": "Pass '-trimpath' and '-ldflags=-s -w' to 'go install' to strip symbol/DWARF tables and reduce binary layer size."
+        },
+        "cgoEnabled": {
+            "type": "boolean",
+            "default": false,
+            "description": "Compile with 'CGO_ENABLED=1' (and install C toolchain prerequisites if missing) instead of pure-Go 'CGO_ENABLED=0'."
+        },
+        "installMissingGo": {
+            "type": "boolean",
+            "default": true,
+            "description": "Automatically install 'golang' and 'git' via 'nanolayer install pkg' when 'go' is absent from PATH."
+        }
+    },
+    "installsAfter": [
+        "ghcr.io/devcontainers/features/common-utils",
+        "ghcr.io/devcontainers/features/go"
+    ]
+}

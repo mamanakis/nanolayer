@@ -57,6 +57,7 @@ flowchart TB
     Scripts --> BuildSh["build_binary.sh (Containerized PyInstaller)"]
     Scripts --> CheckEol["check_eol.py (endoflife.date target sync)"]
     Scripts --> RelocPy["relocate_repo.py (Fork Relocation & Lineage)"]
+    Scripts --> SyncTpl["sync_templates.py (Template & LF Sync)"]
 
     Tests --> Unit["Offline Unit & Lifecycle Tests"]
     Tests --> Harness["helpers.py (Devcontainer CLI Harness)"]
@@ -77,7 +78,7 @@ flowchart TB
 
 ### 3.1 CLI Layer (`nanolayer/__main__.py` & `nanolayer/cli/install.py`)
 
-- **`__main__.py`** defines the root `typer.Typer` application (`pretty_exceptions_show_locals=False, pretty_exceptions_short=False`) and mounts `install_app` under `nanolayer install`.
+- **`__main__.py`** defines the root `typer.Typer` application (`pretty_exceptions_show_locals=False, pretty_exceptions_short=False`), mounts `install_app` under `nanolayer install`, and registers top-level helpers (`download`, `exec`, `env-export`) from `nanolayer/cli/helpers.py`.
 - When running inside a frozen PyInstaller binary (`sys.frozen` or missing `__file__`), it sets `_TYPER_STANDARD_TRACEBACK=1` so tracebacks render cleanly without inspecting missing source files.
 - Eager options `--version` and `--release-version` delegate to `nanolayer/utils/version.py` (`importlib.metadata.version` and GitHub tag/release lookup against `mamanakis/nanolayer`).
 - **`cli/install.py`** maps each subcommand (`pkg`, `apt-get`, `apt`, `aptitude`, `apk`, `dnf`, `pacman`, `zypper`, `gh-release`, `devcontainer-feature`) directly to its installer class:
@@ -118,7 +119,7 @@ flowchart TB
 - **Privilege & staging**: Checks `LinuxInformationDesk.has_root_privileges()` (raising `NoPremissions` if non-root), downloads and extracts the OCI feature into a `TemporaryDirectory`, and loads `devcontainer-feature.json` via `OCIFeature.load_metadata()`.
 - **Remote user resolution**: Resolves `_REMOTE_USER` and `_REMOTE_USER_HOME` in priority order: explicit `--remote-user` -> `vscode` -> `node` -> `codespace` -> UID `1000` -> UID `0` -> current UID.
 - **Settings & secret propagation**: Reads `NanolayerSettings` to forward `NANOLAYER_VERBOSE`, `NANOLAYER_FORCE_CLI_INSTALLATION`, `NANOLAYER_PROPAGATE_CLI_LOCATION`, and `NANOLAYER_CLI_LOCATION` (defaulting to `sys.executable` when running as a frozen PyInstaller binary so nested features reuse it). Passes `GITHUB_TOKEN`/`GH_TOKEN` via `Invoker.invoke(..., envs=secret_envs)` so tokens are not printed in the command line.
-- **Shell execution & profile persistence**: Verifies `bash` is present in `PATH` on Linux (raising an actionable `FileNotFoundError` on minimal images without `bash`), marks staged files executable via POSIX/BusyBox-compatible `chmod -R +x .`, and runs `./install.sh` via `bash -i +H` (interactive so rc environment variables load, `+H` to disable history expansion, `-x` when verbose). Persists `feature.containerEnv` exports idempotently to `/etc/profile.d/nanolayer-<feature.id>.sh` and optionally executes `feature.entrypoint` when `--invoke-entrypoint` is set.
+- **Shell execution & profile persistence**: Auto-bootstraps `bash` via `PkgInstaller` when absent in `PATH` on Linux (raising an actionable `FileNotFoundError` if automatic installation fails), marks staged files executable via POSIX/BusyBox-compatible `chmod -R +x .`, and runs `./install.sh` via `bash -i +H` (interactive so rc environment variables load, `+H` to disable history expansion, `-x` when verbose). Persists `feature.containerEnv` exports idempotently to `/etc/profile.d/nanolayer-<feature.id>.sh` (hooking `/etc/bash.bashrc` and `/etc/zsh/zshrc` via `ShellProfileManager`) and optionally executes `feature.entrypoint` when `--invoke-entrypoint` is set.
 
 ### 3.4 Shared Utilities (`nanolayer/utils/`)
 
@@ -289,6 +290,7 @@ To support both external Dev Container Feature / Dockerfile authors and internal
 | File | Audience | Scope |
 |---|---|---|
 | **`AGENTS.md`** | All agents | Entry-point routing table, repository map, non-negotiable invariants, and Linux/Windows verification commands. |
+| **`docs/templates/`** | Feature authors | Canonical `library_scripts.sh` POSIX `sh` bootstrap helper plus 15 reference starter templates (`gh-release`, `apt-packages`, `apt-get-packages`, `aptitude-packages`, `homebrew-package`, `npm-package`, `pipx-package`, `pipenv-package`, `uv-package`, `asdf-package`, `mise-package`, `sdkman-package`, `cargo-package`, `go-package`, `conda-package`). |
 | **`.agents/skills/use-nanolayer-cli/SKILL.md`** | External consumers | Single-layer Dockerfile bootstrap + `SHA256SUMS` verification, subcommand flags, `gh-release` tie-breaking, and `NANOLAYER_*` env vars. |
 | **`.agents/skills/develop-installers-and-resolvers/SKILL.md`** | Internal contributors | Distro installer contract (input sanitization, transient retries, `add_note` error preservation), `gh-release` 3-stage pipeline, and `OCIFeatureInstaller`. |
 | **`.agents/skills/verify-and-release/SKILL.md`** | QA & release engineers | 4-tier `pytest` suite, `ruff`/`mypy` gates, containerized PyInstaller builds, and `v*` GitHub Release procedures. |

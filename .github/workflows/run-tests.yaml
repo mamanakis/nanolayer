@@ -46,6 +46,7 @@ jobs:
               - 'nanolayer/**'
               - 'tests/**'
               - 'scripts/**'
+              - 'docs/templates/**'
               - 'ci-targets.json'
               - '.github/dependabot.yml'
               - '.github/workflows/**'

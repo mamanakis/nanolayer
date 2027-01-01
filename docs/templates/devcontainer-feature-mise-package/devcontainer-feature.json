@@ -1,0 +1,53 @@
+{
+    "id": "mise-package",
+    "version": "1.0.0",
+    "name": "mise Polyglot Runtime / Tool (via nanolayer)",
+    "documentationURL": "https://github.com/mamanakis/nanolayer/tree/main/docs/templates/devcontainer-feature-mise-package",
+    "description": "Bootstraps 'mise' via 'gh-release' if missing, installs global runtimes and CLI tools as the non-root owner, persists shims on PATH, and purges download caches.",
+    "options": {
+        "tool": {
+            "type": "string",
+            "proposals": [
+                "node@22",
+                "jq,yq",
+                "ubi:BurntSushi/ripgrep"
+            ],
+            "default": "",
+            "description": "Comma-separated mise tool specs to install globally via 'mise use --global' (leave empty to bootstrap the 'mise' CLI only)."
+        },
+        "version": {
+            "type": "string",
+            "proposals": [
+                "latest"
+            ],
+            "default": "latest",
+            "description": "Default tool version applied as '<tool>@<version>' when an entry in 'tool' omits an explicit '@<version>' suffix."
+        },
+        "miseVersion": {
+            "type": "string",
+            "proposals": [
+                "latest"
+            ],
+            "default": "latest",
+            "description": "jdx/mise GitHub Release version to bootstrap when 'mise' is absent from PATH."
+        },
+        "miseDataDir": {
+            "type": "string",
+            "default": "/opt/mise",
+            "description": "Shared MISE_DATA_DIR root directory storing installs, config, state, and shims."
+        },
+        "extraPackages": {
+            "type": "string",
+            "default": "",
+            "description": "Optional comma-separated OS runtime prerequisites required by selected plugins/backends (supports 'pkgA|pkgB' fallbacks)."
+        },
+        "installMissingMise": {
+            "type": "boolean",
+            "default": true,
+            "description": "Automatically bootstrap 'mise' via 'nanolayer install gh-release jdx/mise mise' when absent from PATH."
+        }
+    },
+    "installsAfter": [
+        "ghcr.io/devcontainers/features/common-utils"
+    ]
+}

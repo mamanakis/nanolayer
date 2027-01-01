@@ -3,6 +3,7 @@ import sys
 
 import typer
 
+from nanolayer.cli.helpers import register_helper_commands
 from nanolayer.cli.install import app as install_app
 from nanolayer.utils.version import (
     resolve_own_package_version,
@@ -15,6 +16,7 @@ if getattr(sys, "frozen", False) or "__file__" not in globals():
 
 app = typer.Typer(pretty_exceptions_show_locals=False, pretty_exceptions_short=False)
 app.add_typer(install_app, name="install")
+register_helper_commands(app)
 
 
 def version_callback(value: bool) -> None:

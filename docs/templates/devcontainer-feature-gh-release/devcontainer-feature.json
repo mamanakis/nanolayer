@@ -1,0 +1,70 @@
+{
+    "id": "gh-release",
+    "version": "1.0.0",
+    "name": "GitHub Release Binary (via nanolayer)",
+    "documentationURL": "https://github.com/mamanakis/nanolayer/tree/main/docs/templates/devcontainer-feature-gh-release",
+    "description": "Installs precompiled binaries from GitHub Releases in a single clean container layer using nanolayer.",
+    "options": {
+        "repo": {
+            "type": "string",
+            "proposals": [
+                "cli/cli",
+                "BurntSushi/ripgrep",
+                "jqlang/jq"
+            ],
+            "default": "",
+            "description": "GitHub repository in 'owner/repo' format."
+        },
+        "binaryNames": {
+            "type": "string",
+            "default": "",
+            "description": "Comma-separated binary names to extract and install (defaults to the repository name when omitted)."
+        },
+        "version": {
+            "type": "string",
+            "proposals": [
+                "latest"
+            ],
+            "default": "latest",
+            "description": "Release version tag to install, or 'latest'."
+        },
+        "binLocation": {
+            "type": "string",
+            "default": "/usr/local/bin",
+            "description": "Target directory for installed executables."
+        },
+        "libLocation": {
+            "type": "string",
+            "default": "/usr/local/lib",
+            "description": "Target directory for extracted multi-file release archives."
+        },
+        "libName": {
+            "type": "string",
+            "default": "",
+            "description": "Optional subdirectory name under libLocation for multi-file archives."
+        },
+        "assetRegex": {
+            "type": "string",
+            "default": "",
+            "description": "Optional regular expression to disambiguate release asset filenames."
+        },
+        "releaseTagRegex": {
+            "type": "string",
+            "default": "",
+            "description": "Optional regular expression to filter release tags (useful for monorepos)."
+        },
+        "prerelease": {
+            "type": "boolean",
+            "default": false,
+            "description": "Allow pre-release versions when resolving 'latest'."
+        },
+        "force": {
+            "type": "boolean",
+            "default": false,
+            "description": "Overwrite existing target binaries or library directories."
+        }
+    },
+    "installsAfter": [
+        "ghcr.io/devcontainers/features/common-utils"
+    ]
+}

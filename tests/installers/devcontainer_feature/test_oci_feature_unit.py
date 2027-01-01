@@ -152,7 +152,7 @@ def test_resolve_remote_user_precedence_and_fallbacks(
                 raise KeyError(uid)
             return users_by_uid[uid]
 
-    monkeypatch.setattr(installer_mod, "pwd", FakePwd)
+    monkeypatch.setattr(installer_mod, "pwd", FakePwd, raising=False)
 
     users_by_name["custom"] = SimpleNamespace(pw_name="custom", pw_dir="/home/custom")
     users_by_name["node"] = SimpleNamespace(pw_name="node", pw_dir="/home/node")
@@ -197,6 +197,7 @@ def test_install_mapping_envs_secret_token_profile_and_entrypoint(
                 pw_name="vscode", pw_dir="/home/vscode"
             )
         ),
+        raising=False,
     )
     monkeypatch.setenv("GITHUB_TOKEN", "ghs_secret_token_value")
     monkeypatch.setenv(ENV_VERBOSE, "1")

@@ -1,0 +1,59 @@
+{
+    "id": "asdf-package",
+    "version": "1.0.0",
+    "name": "asdf Runtime / Package (via nanolayer)",
+    "documentationURL": "https://github.com/mamanakis/nanolayer/tree/main/docs/templates/devcontainer-feature-asdf-package",
+    "description": "Bootstraps the standalone Go 'asdf' binary via 'gh-release' if missing, installs asdf plugins and tool versions as the non-root owner, persists shims on PATH, and purges download caches.",
+    "options": {
+        "plugin": {
+            "type": "string",
+            "proposals": [
+                "direnv",
+                "nodejs",
+                "golang",
+                "jq"
+            ],
+            "default": "",
+            "description": "asdf plugin name to add and install (leave empty to bootstrap the 'asdf' CLI only)."
+        },
+        "version": {
+            "type": "string",
+            "proposals": [
+                "latest"
+            ],
+            "default": "latest",
+            "description": "Tool version to install via 'asdf install <plugin> <version>', or 'latest'."
+        },
+        "pluginRepo": {
+            "type": "string",
+            "default": "",
+            "description": "Optional Git repository URL for custom or community asdf plugins."
+        },
+        "asdfVersion": {
+            "type": "string",
+            "proposals": [
+                "latest"
+            ],
+            "default": "latest",
+            "description": "asdf-vm/asdf GitHub Release version to bootstrap when 'asdf' is not already installed."
+        },
+        "asdfDataDir": {
+            "type": "string",
+            "default": "/opt/asdf",
+            "description": "Shared ASDF_DATA_DIR directory storing plugins, installs, and shims."
+        },
+        "extraPackages": {
+            "type": "string",
+            "default": "",
+            "description": "Optional comma-separated OS runtime prerequisites required by the selected plugin (supports 'pkgA|pkgB' fallbacks)."
+        },
+        "installMissingAsdf": {
+            "type": "boolean",
+            "default": true,
+            "description": "Automatically bootstrap 'asdf' via 'nanolayer install gh-release asdf-vm/asdf asdf' when absent from PATH."
+        }
+    },
+    "installsAfter": [
+        "ghcr.io/devcontainers/features/common-utils"
+    ]
+}

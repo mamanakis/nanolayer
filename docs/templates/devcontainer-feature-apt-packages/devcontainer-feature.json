@@ -1,0 +1,52 @@
+{
+    "id": "apt-packages",
+    "version": "1.0.0",
+    "name": "APT Packages (via nanolayer)",
+    "documentationURL": "https://github.com/mamanakis/nanolayer/tree/main/docs/templates/devcontainer-feature-apt-packages",
+    "description": "Installs Debian and Ubuntu packages via 'apt' in a single clean container layer with '|'-delimited candidate fallbacks, ephemeral build-helper purging, PPA cleanup, and /var/lib/apt/lists restoration.",
+    "options": {
+        "packages": {
+            "type": "string",
+            "proposals": [
+                "curl,ca-certificates",
+                "jq",
+                "gpg|gnupg2"
+            ],
+            "default": "",
+            "description": "Comma-separated list of APT packages to install (supports 'pkgA|pkgB' fallback candidates)."
+        },
+        "ephemeral": {
+            "type": "string",
+            "default": "",
+            "description": "Optional comma-separated temporary build packages to purge before layer completion (supports 'pkgA|pkgB' fallbacks)."
+        },
+        "ppas": {
+            "type": "string",
+            "default": "",
+            "description": "Optional comma-separated Ubuntu PPAs (for example 'ppa:git-core/ppa') to add prior to installation."
+        },
+        "forcePpasOnNonUbuntu": {
+            "type": "boolean",
+            "default": false,
+            "description": "Allow adding PPAs on non-Ubuntu Debian derivatives."
+        },
+        "cleanPpas": {
+            "type": "boolean",
+            "default": true,
+            "description": "Remove added PPAs after package installation finishes."
+        },
+        "cleanCache": {
+            "type": "boolean",
+            "default": true,
+            "description": "Clean downloaded package archives during cleanup."
+        },
+        "preserveAptList": {
+            "type": "boolean",
+            "default": true,
+            "description": "Snapshot and restore /var/lib/apt/lists to its pre-run state."
+        }
+    },
+    "installsAfter": [
+        "ghcr.io/devcontainers/features/common-utils"
+    ]
+}

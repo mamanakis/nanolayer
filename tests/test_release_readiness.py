@@ -1,5 +1,6 @@
 import ast
 import json
+import logging
 import re
 import shutil
 import subprocess
@@ -13,6 +14,7 @@ import pytest
 from nanolayer.utils import version as version_mod
 from scripts.relocate_repo import check_repository_lineage
 from scripts.relocate_repo import main as relocate_repo_main
+from scripts.sync_templates import main as sync_templates_main
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -79,8 +81,17 @@ def test_pyproject_release_metadata_and_typed_marker() -> None:
 
 
 def test_shell_scripts_preserve_lf_and_clean_tag_guards() -> None:
-    for rel_path in ("scripts/build_binary.sh", ".devcontainer/setup.sh"):
-        script_bytes = (REPO_ROOT / rel_path).read_bytes()
+    template_scripts = sorted(
+        (REPO_ROOT / "docs" / "templates").glob("devcontainer-feature-*/*.sh")
+    )
+    assert len(template_scripts) >= 30
+    for script_path in (
+        REPO_ROOT / "scripts" / "build_binary.sh",
+        REPO_ROOT / ".devcontainer" / "setup.sh",
+        *template_scripts,
+    ):
+        rel_path = script_path.relative_to(REPO_ROOT).as_posix()
+        script_bytes = script_path.read_bytes()
         assert b"\r\n" not in script_bytes, f"{rel_path} must keep LF line endings"
 
     build_script = (REPO_ROOT / "scripts" / "build_binary.sh").read_text(
@@ -483,3 +494,107 @@ def test_maintaining_changelog_and_nl_workaround_ledger() -> None:
             )
         assert "--clean-ppas" in doc_text
         assert "--preserve-apt-list" in doc_text
+
+
+def test_devcontainer_feature_template_is_valid_and_synced(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    pytest.importorskip("pydantic")
+    from nanolayer.installers.devcontainer_feature.models.devcontainer_feature import (
+        Feature,
+    )
+
+    templates_root = REPO_ROOT / "docs" / "templates"
+    canonical_lib_bytes = (
+        templates_root / "devcontainer-feature-gh-release" / "library_scripts.sh"
+    ).read_bytes()
+
+    assert sync_templates_main(["--check", "--root", str(REPO_ROOT)]) == 0
+
+    expected_templates = (
+        ("devcontainer-feature-gh-release", "gh-release", "repo", "install gh-release"),
+        ("devcontainer-feature-apt-packages", "apt-packages", "packages", "install apt"),
+        (
+            "devcontainer-feature-apt-get-packages",
+            "apt-get-packages",
+            "packages",
+            "install apt-get",
+        ),
+        (
+            "devcontainer-feature-aptitude-packages",
+            "aptitude-packages",
+            "packages",
+            "install aptitude",
+        ),
+        (
+            "devcontainer-feature-homebrew-package",
+            "homebrew-package",
+            "package",
+            "brew cleanup --prune=all",
+        ),
+        ("devcontainer-feature-npm-package", "npm-package", "package", "npm install -g"),
+        ("devcontainer-feature-pipx-package", "pipx-package", "package", "PIPX_HOME"),
+        (
+            "devcontainer-feature-pipenv-package",
+            "pipenv-package",
+            "package",
+            "PIP_NO_CACHE_DIR",
+        ),
+        ("devcontainer-feature-asdf-package", "asdf-package", "plugin", "asdf-vm/asdf"),
+        (
+            "devcontainer-feature-sdkman-package",
+            "sdkman-package",
+            "candidate",
+            "sdkman-init.sh",
+        ),
+        ("devcontainer-feature-uv-package", "uv-package", "package", "astral-sh/uv"),
+        ("devcontainer-feature-mise-package", "mise-package", "tool", "jdx/mise"),
+        (
+            "devcontainer-feature-cargo-package",
+            "cargo-package",
+            "package",
+            "cargo install",
+        ),
+        ("devcontainer-feature-go-package", "go-package", "package", "go install"),
+        (
+            "devcontainer-feature-conda-package",
+            "conda-package",
+            "package",
+            "conda-forge/miniforge",
+        ),
+    )
+
+    for folder_name, expected_id, required_opt, install_marker in expected_templates:
+        template_dir = templates_root / folder_name
+        feature_json_path = template_dir / "devcontainer-feature.json"
+        install_sh_path = template_dir / "install.sh"
+        lib_sh_path = template_dir / "library_scripts.sh"
+        readme_path = template_dir / "README.md"
+
+        for path in (feature_json_path, install_sh_path, lib_sh_path, readme_path):
+            assert path.is_file(), f"Missing starter template file: {path}"
+
+        payload = json.loads(feature_json_path.read_text(encoding="utf-8"))
+        with caplog.at_level(logging.WARNING):
+            feature_meta = Feature.model_validate(payload)
+        assert caplog.records == []
+        assert feature_meta.id == expected_id
+        assert feature_meta.options is not None and required_opt in feature_meta.options
+
+        assert lib_sh_path.read_bytes() == canonical_lib_bytes, (
+            f"{lib_sh_path} drifted from canonical library_scripts.sh"
+        )
+        lib_text = lib_sh_path.read_text(encoding="utf-8")
+        assert f"NANOLAYER_REPO:-{version_mod.OWN_REPO}" in lib_text
+        assert "ensure_nanolayer()" in lib_text
+
+        install_text = install_sh_path.read_text(encoding="utf-8")
+        assert "ensure_nanolayer" in install_text
+        assert install_marker in install_text
+
+    brew_install_text = (
+        templates_root / "devcontainer-feature-homebrew-package" / "install.sh"
+    ).read_text(encoding="utf-8")
+    assert "nanolayer_exec" in brew_install_text
+    assert "nanolayer_env_export" in brew_install_text
+    assert "HOMEBREW_NO_AUTO_UPDATE=1" in brew_install_text

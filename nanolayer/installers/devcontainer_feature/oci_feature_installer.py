@@ -11,11 +11,6 @@ from shlex import quote
 from nanolayer.installers.devcontainer_feature.models.devcontainer_feature import (
     Feature,
 )
-
-if sys.platform != "win32":
-    import pwd
-else:
-    pwd = None
 from nanolayer.installers.devcontainer_feature.oci_feature import OCIFeature
 from nanolayer.utils.github import resolve_github_token
 from nanolayer.utils.invoker import Invoker
@@ -27,6 +22,12 @@ from nanolayer.utils.settings import (
     ENV_VERBOSE,
     NanolayerSettings,
 )
+from nanolayer.utils.shell_rc import DEFAULT_SYSTEM_PROFILE_DIR, ShellProfileManager
+
+if sys.platform != "win32":
+    import pwd
+else:
+    pwd = None
 
 logger = logging.getLogger(__name__)
 
@@ -136,10 +137,22 @@ class OCIFeatureInstaller:
         )
 
         if sys.platform.startswith("linux") and shutil.which("bash") is None:
-            raise FileNotFoundError(
-                "'bash' was not found in PATH; install bash before running "
-                "devcontainer-feature (for example, 'nanolayer install apk bash')."
-            )
+            from nanolayer.installers.pkg.pkg_installer import PkgInstaller
+
+            logger.info("'bash' was not found in PATH; bootstrapping via PkgInstaller")
+            try:
+                PkgInstaller.install(["bash"])
+            except Exception as exc:
+                raise FileNotFoundError(
+                    "'bash' was not found in PATH and automatic installation failed; "
+                    "install bash before running devcontainer-feature "
+                    "(for example, 'nanolayer install pkg bash')."
+                ) from exc
+            if shutil.which("bash") is None:
+                raise FileNotFoundError(
+                    "'bash' was not found in PATH; install bash before running "
+                    "devcontainer-feature (for example, 'nanolayer install pkg bash')."
+                )
 
         command = f"cd {quote(tempdir)} && chmod -R +x . && {env_variables_cmd} bash "
 
@@ -202,6 +215,8 @@ class OCIFeatureInstaller:
         if modified:
             with open(feature_profile_file, "w", encoding="utf-8") as f:
                 f.write(current_content)
+            if feature_profile_dir == DEFAULT_SYSTEM_PROFILE_DIR:
+                ShellProfileManager.ensure_system_rc_hooks(feature_profile_dir)
 
     @classmethod
     def _escape_quotes(cls, value: str) -> str:

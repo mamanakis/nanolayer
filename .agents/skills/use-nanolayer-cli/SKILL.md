@@ -46,11 +46,21 @@ RUN set -eux; \
 
 *(For unpinned latest installs, use `https://github.com/mamanakis/nanolayer/releases/latest/download/...`.)*
 
+### Starter Templates for Dev Container Feature Authors
+
+When creating or refactoring Dev Container Features that bootstrap `nanolayer` via `install.sh`, copy the matching starter template under [`docs/templates/`](../../../docs/templates/):
+
+- [`devcontainer-feature-gh-release`](../../../docs/templates/devcontainer-feature-gh-release/) — GitHub Release binaries (`nanolayer install gh-release`).
+- [`devcontainer-feature-apt-packages`](../../../docs/templates/devcontainer-feature-apt-packages/), [`devcontainer-feature-apt-get-packages`](../../../docs/templates/devcontainer-feature-apt-get-packages/), & [`devcontainer-feature-aptitude-packages`](../../../docs/templates/devcontainer-feature-aptitude-packages/) — Debian/Ubuntu `apt`, `apt-get`, and noninteractive `aptitude` with `pkgA|pkgB` fallbacks, `--ephemeral` build helpers, and PPA cleanup.
+- [`devcontainer-feature-homebrew-package`](../../../docs/templates/devcontainer-feature-homebrew-package/), [`devcontainer-feature-npm-package`](../../../docs/templates/devcontainer-feature-npm-package/), [`devcontainer-feature-pipx-package`](../../../docs/templates/devcontainer-feature-pipx-package/), [`devcontainer-feature-pipenv-package`](../../../docs/templates/devcontainer-feature-pipenv-package/), [`devcontainer-feature-uv-package`](../../../docs/templates/devcontainer-feature-uv-package/), [`devcontainer-feature-asdf-package`](../../../docs/templates/devcontainer-feature-asdf-package/), [`devcontainer-feature-mise-package`](../../../docs/templates/devcontainer-feature-mise-package/), [`devcontainer-feature-sdkman-package`](../../../docs/templates/devcontainer-feature-sdkman-package/), [`devcontainer-feature-cargo-package`](../../../docs/templates/devcontainer-feature-cargo-package/), [`devcontainer-feature-go-package`](../../../docs/templates/devcontainer-feature-go-package/), & [`devcontainer-feature-conda-package`](../../../docs/templates/devcontainer-feature-conda-package/) — Language/ecosystem installers using `nanolayer_install_pkg`, `nanolayer_exec`, `nanolayer_env_export`, and zero-residue cache cleanup.
+
+Every template ships the canonical `library_scripts.sh` providing `ensure_nanolayer` (`SHA256SUMS` verification, `NANOLAYER_CLI_LOCATION` reuse across chained features, and `EXIT` cleanup) plus `validate_csv_tokens`, `nanolayer_install_pkg`, `nanolayer_download`, `nanolayer_exec`, and `nanolayer_env_export`.
+
 ---
 
 ## 2. Choosing the Right `nanolayer install` Subcommand
 
-All package and binary list arguments are **comma-separated** (no spaces unless inside quotes, e.g., `jq,curl`). Install commands must run as `root` (or under `sudo`), except `nanolayer install gh-release ... --dry-run [--json]`, which runs rootlessly.
+All package and binary list arguments are **comma-separated** (no spaces unless inside quotes, e.g., `jq,curl`). Distro package installers must run as `root` (or under `sudo`), whereas `nanolayer install gh-release` checks target directory writeability (allowing rootless installs into user-writable paths like `~/.local/bin`, as well as rootless `--dry-run [--json]`).
 
 All distro package subcommands (`pkg`, `apt-get`, `apt`, `aptitude`, `apk`, `dnf`, `pacman`, `zypper`) support **`|` fallback candidates** (e.g., `'gpg|gnupg2,netcat-openbsd|netcat'`) and **`--ephemeral`** temporary build helpers (e.g., `--ephemeral gcc,make,python3-dev`) purged in the same `RUN` layer.
 
@@ -63,13 +73,26 @@ All distro package subcommands (`pkg`, `apt-get`, `apt`, `aptitude`, `apk`, `dnf
 | `pacman` | Arch Linux, Manjaro, EndeavourOS, CachyOS | Snapshots/restores `/var/lib/pacman/sync`, runs `pacman -Sy --noconfirm --needed`, purges `--ephemeral` helpers, cleans `/var/cache/pacman/pkg/*`. | `--ephemeral`, `--no-clean-cache`, `--no-preserve-sync-db` |
 | `zypper` | openSUSE Leap/Tumbleweed, SLES, SUSE BCI | Runs `zypper --non-interactive install --no-recommends`, purges `--ephemeral` helpers, and runs `zypper --non-interactive clean --all`. | `--ephemeral`, `--no-clean-cache` |
 | `gh-release` | Any Linux (`x86_64` / `aarch64`, `glibc` / `musl`) | Resolves release tag & compatible asset, verifies GitHub `sha256:` asset digest if present, extracts `.tar.*`/`.zip`/`.gz`/`.bz2`/`.xz`/`.zst`, installs to `/usr/local/bin` (and multi-file libs to `/usr/local/lib/<lib_name>`). | `--version`, `--prerelease`, `--release-tag-regex`, `--asset-regex`, `--bin-location`, `--lib-location`, `--lib-name`, `--force`, `--dry-run`, `--json`, `--no-filter-assets-by-{architecture,platform,misc,bitness}` |
-| `devcontainer-feature` | Any Linux container (**requires `bash`**) | Pulls OCI feature layer, verifies `sha256:` blob digest, resolves option defaults & `_REMOTE_USER`, runs `install.sh` (`bash -i +H`), writes `containerEnv` exports to `/etc/profile.d/nanolayer-<id>.sh`. | `--option k=v` (repeatable), `--env k=v` (repeatable), `--remote-user`, `--invoke-entrypoint`, `--verbose` |
+| `devcontainer-feature` | Any Linux container (auto-bootstraps `bash` if absent) | Pulls OCI feature layer, verifies `sha256:` blob digest, resolves option defaults & `_REMOTE_USER`, runs `install.sh` (`bash -i +H`), writes `containerEnv` exports to `/etc/profile.d/nanolayer-<id>.sh` (and hooks `/etc/bash.bashrc` / `/etc/zsh/zshrc`). | `--option k=v` (repeatable), `--env k=v` (repeatable), `--remote-user`, `--invoke-entrypoint`, `--verbose` |
 
-### Cross-Distro, Fallback Candidate & Dry-Run Examples
+### Top-Level Helper Commands (`download`, `exec`, `env-export`)
+
+Use these built-in top-level helpers in feature scripts and Dockerfiles instead of shipping custom shell downloaders, `su -` heredocs, or `updaterc` boilerplate:
+
+| Command | Purpose | Key Flags |
+|---|---|---|
+| `nanolayer download <url> <dest>` | Streams HTTPS downloads using built-in TLS + retries and atomic temp-file replacement (zero `curl`/`wget` post-bootstrap dependency). | `--sha256 <hex>`, `--mode <octal>`, `--header Name:Value` |
+| `nanolayer exec -- <cmd...>` | Runs user-space ecosystems (e.g., `brew`, `makepkg`, `asdf`, `pipx`) with clean `UID`/`GID` demotion, scrubbed `SUDO_*` vars, and reset `HOME`/`USER`/`LOGNAME`. | `--user auto\|<name>`, `--provision-user <name>`, `--env KEY=VAL`, `--prepend-path DIR`, `--cwd DIR`, `--load-profile/--no-load-profile` |
+| `nanolayer env-export --name <id>` | Writes idempotent exports and deduplicated `PATH` prepends to `/etc/profile.d/nanolayer-<id>.sh` + `/etc/bash.bashrc` / `/etc/zsh/zshrc` (falling back to `~/.profile` when rootless). | `--name <id>`, `--env KEY=VAL`, `--prepend-path DIR` |
+
+### Cross-Distro, Non-Root Exec & Dry-Run Examples
 
 ```shell
 # Single distro-agnostic command with '|' fallback candidates and '--ephemeral' build helpers
 nanolayer install pkg 'ca-certificates,gpg|gnupg2,netcat-openbsd|netcat' --ephemeral gcc,make
+
+# Run a root-intolerant tool as the detected remote user (or auto-create 'linuxbrew' on root-only images)
+nanolayer exec --user auto --provision-user linuxbrew --prepend-path /home/linuxbrew/.linuxbrew/bin -- brew install jq
 
 # Rootless tag + asset resolution probe (no download, no writes to /usr/local/bin)
 nanolayer install gh-release cli/cli gh --dry-run --json

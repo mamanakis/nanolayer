@@ -1,0 +1,45 @@
+{
+    "id": "homebrew-package",
+    "version": "1.0.0",
+    "name": "Homebrew Package (via nanolayer)",
+    "documentationURL": "https://github.com/mamanakis/nanolayer/tree/main/docs/templates/devcontainer-feature-homebrew-package",
+    "description": "Bootstraps Linuxbrew if needed and installs Homebrew formulae in a single clean layer with sanitized non-root execution and zero residual bottle caches.",
+    "options": {
+        "package": {
+            "type": "string",
+            "proposals": [
+                "jq",
+                "ripgrep",
+                "fd"
+            ],
+            "default": "",
+            "description": "Comma-separated Homebrew formulae to install (leave empty to bootstrap Linuxbrew only)."
+        },
+        "version": {
+            "type": "string",
+            "proposals": [
+                "latest"
+            ],
+            "default": "latest",
+            "description": "Formula version selector ('latest' or a supported '@<version>' formula suffix such as '20' for 'node@20')."
+        },
+        "shallowInstall": {
+            "type": "boolean",
+            "default": false,
+            "description": "Pass '--ignore-dependencies' to 'brew install' when runtime dependencies are satisfied separately."
+        },
+        "flags": {
+            "type": "string",
+            "default": "",
+            "description": "Optional space-separated flags passed to 'brew install' (for example '--HEAD')."
+        },
+        "installMissingBrew": {
+            "type": "boolean",
+            "default": true,
+            "description": "Automatically bootstrap a shallow Linuxbrew installation into /home/linuxbrew/.linuxbrew when 'brew' is absent."
+        }
+    },
+    "installsAfter": [
+        "ghcr.io/devcontainers/features/common-utils"
+    ]
+}

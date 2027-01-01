@@ -307,13 +307,39 @@ class GHReleaseInstaller:
                 f"Currently only the Linux platform is supported (got {platform.system().lower()})"
             )
 
+        target_bin_dir = Path(
+            cls.DEFAULT_BIN_LOCATION if bin_location is None else bin_location
+        )
+        if not target_bin_dir.is_file() and not LinuxInformationDesk.is_writable_target_dir(
+            target_bin_dir
+        ):
+            raise PermissionError(
+                f"Cannot write to '{target_bin_dir}'. "
+                "Run with sudo/root or pass a writable --bin-location (e.g., ~/.local/bin)."
+            )
+
         # will raise an exception if bin_location is given and is not a directory
         resolved_bin_location = cls._resolve_and_validate_dir(
             bin_location, cls.DEFAULT_BIN_LOCATION
         )
-        resolved_lib_location = cls._resolve_and_validate_dir(
-            lib_location, cls.DEFAULT_LIB_LOCATION
-        )
+
+        resolved_lib_location: Path | None = None
+        if lib_location is not None:
+            target_lib_dir = Path(lib_location)
+            if not target_lib_dir.is_file() and not LinuxInformationDesk.is_writable_target_dir(
+                target_lib_dir
+            ):
+                raise PermissionError(
+                    f"Cannot write to '{target_lib_dir}'. "
+                    "Run with sudo/root or pass a writable --lib-location."
+                )
+            resolved_lib_location = cls._resolve_and_validate_dir(
+                lib_location, cls.DEFAULT_LIB_LOCATION
+            )
+        elif LinuxInformationDesk.is_writable_target_dir(cls.DEFAULT_LIB_LOCATION):
+            resolved_lib_location = cls._resolve_and_validate_dir(
+                None, cls.DEFAULT_LIB_LOCATION
+            )
 
         final_binary_locations: list[Path] = []
         for binary_name in binary_names:
@@ -397,6 +423,17 @@ class GHReleaseInstaller:
                         logger.info(
                             "archive recognized as library (contains additional files outside of requested binaries)"
                         )
+                        if resolved_lib_location is None:
+                            if not LinuxInformationDesk.is_writable_target_dir(
+                                cls.DEFAULT_LIB_LOCATION
+                            ):
+                                raise PermissionError(
+                                    f"Cannot write library files to '{cls.DEFAULT_LIB_LOCATION}'. "
+                                    "Run with sudo/root or pass a writable --lib-location."
+                                )
+                            resolved_lib_location = cls._resolve_and_validate_dir(
+                                None, cls.DEFAULT_LIB_LOCATION
+                            )
                         target_lib_location = resolved_lib_location.joinpath(lib_name)
 
                         logger.info(
