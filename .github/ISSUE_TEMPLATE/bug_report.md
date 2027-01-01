@@ -27,5 +27,5 @@ Paste relevant command output or error logs here.
 ## Environment
 
 - **nanolayer version:**
-- **OS / Base container image:** (e.g., `ubuntu:24.04`, `debian:bookworm`, `alpine:3.20`)
+- **OS / Base container image:** (e.g., `ubuntu:24.04`, `debian:bookworm-slim`, `alpine:3.21`)
 - **Architecture:** (e.g., `amd64`, `arm64`)

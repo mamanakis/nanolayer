@@ -11,7 +11,7 @@ Use this skill when implementing bug fixes or new capabilities inside `nanolayer
 
 Every distro installer (`apt_common.py` + `apt`/`apt_get`/`aptitude`, `apk`, `dnf`, `pacman`, `zypper`, plus cross-distro `pkg/pkg_installer.py` and shared `pkg_common.py`) must uphold five invariants:
 
-1. **Distro Guard & Unknown-Derivative `PATH` Fallback**: Check `LinuxInformationDesk.is_release_or_path_fallback(...)` (`is_debian_like()`, `is_apk_based()`, `is_rhel_or_fedora_like()`, `is_arch_like()`, `is_suse_like()`), which keeps `/etc/os-release` primary, falls back with a warning to probing `PATH` only when `get_release_id(id_like=True)` returns `None`, and fails fast with a clear `AssertionError` on known incompatible distros.
+1. **Distro Guard & Unknown-Derivative `PATH` Fallback**: Check `LinuxInformationDesk.is_release_or_path_fallback(...)` (`is_debian_like_distro()`, `is_apk_based()`, `is_rhel_or_fedora_like()`, `is_arch_like()`, `is_suse_like()`), which keeps `/etc/os-release` primary, falls back with a warning to probing `PATH` only when `get_release_id(id_like=True)` returns `None`, and fails fast with a clear `AssertionError` on known incompatible distros.
 2. **Input Sanitization & `|` Fallback Candidates (`pkg_common.py`)**:
    - Parse package specs with `parse_package_specs()`, stripping whitespace, rejecting empty entries or empty `|` branches, and rejecting any candidate starting with `"-"` (`raise ValueError(f"invalid package name: {part}")`).
    - Resolve multi-candidate specs via `resolve_package_specs()` (`PackageCandidateNotFoundError` when none exist) and track missing `--ephemeral` helpers via `select_missing_ephemeral()` so pre-existing packages are never purged.

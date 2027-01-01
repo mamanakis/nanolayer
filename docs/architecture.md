@@ -39,6 +39,7 @@ flowchart TB
     Pkg --> Inst["installers/"]
     Pkg --> Utils["utils/"]
 
+    Inst --> PkgGrp["pkg/ + pkg_common.py (Cross-distro auto-dispatch & fallbacks)"]
     Inst --> AptGrp["apt_common.py + apt/ + apt_get/ + aptitude/"]
     Inst --> Apk["apk/ (Alpine / Wolfi)"]
     Inst --> Dnf["dnf/ (RHEL / Fedora / RPM)"]
@@ -109,7 +110,7 @@ flowchart TB
 #### `gh-release` Resolution Pipeline (`nanolayer/installers/gh_release/`)
 
 1. **`ReleaseResolver` (`resolvers/release_resolver.py`)**: Resolves `latest` or explicit versions within the requested tag family (`--release-tag-regex`), using `git ls-remote --tags` when `git` is present and automatically falling back to the GitHub Releases HTTP API via `github_urlopen` in bare containers without `git`. Excludes drafts and prereleases by default (unless `--prerelease` is passed or no stable release exists in that family).
-2. **`AssetResolver` (`resolvers/asset_resolver.py`)**: Filters release asset filenames using `LinuxInformationDesk` architecture/platform detection (`ARCH_REGEX_MAP`, bitness, OS/ABI rules). Rejects explicit GNU/glibc assets on musl targets (Alpine), ranks glibc/neutral assets ahead of musl on glibc hosts, excludes sidecar/package/attestation files, preserves GitHub `sha256:` asset digests for download verification, and breaks format-only ties in order: `.tar.gz`/`.tgz` > `.zip` > `.tar.xz`/`.txz` > `.tar.bz2`/`.tbz2` > `.tar.zst`/`.tzst`.
+2. **`AssetResolver` (`resolvers/asset_resolver.py`)**: Filters release asset filenames using `LinuxInformationDesk` architecture/platform detection (`ARCH_REGEX_MAP`, bitness, OS/ABI rules). Rejects explicit GNU/glibc assets on musl targets (detected via `ID=alpine`, `/etc/alpine-release`, or `/lib/ld-musl-*.so*`), ranks glibc/neutral assets ahead of musl on glibc hosts, excludes sidecar/package/attestation files, preserves GitHub `sha256:` asset digests for download verification, and breaks format-only ties in order: `.tar.gz`/`.tgz` > `.zip` > `.tar.xz`/`.txz` > `.tar.bz2`/`.tbz2` > `.tar.zst`/`.tzst`.
 3. **`BinaryResolver` (`resolvers/binary_resolver.py`) & `utils/`**: Uses `Archive` (`TarArchive`, `ZipArchive`, plus `.tar.zst`/`.tzst` support with zip-slip/tar path-traversal protection) and magic-byte `CompressedFile` (`ZIPFile`, `BZ2File`, `GZFile`, `XZFile`, `ZSTFile`) to inspect archive members or decompress standalone binaries, exclude non-binary paths (`etc`, `completions`, `man`, `docs`, `share`), match target-suffixed executables when exact names are absent, and install executables into `--bin-location` (and multi-file libraries into `--lib-location`).
 
 #### Dev Container Feature Execution (`nanolayer/installers/devcontainer_feature/oci_feature_installer.py`)
@@ -135,7 +136,7 @@ flowchart TB
 sequenceDiagram
     actor User as Dockerfile / Shell
     participant CLI as nanolayer/__main__.py
-    participant Inst as Installer (apt / apk / dnf / pacman / zypper / gh_release / feature)
+    participant Inst as Installer (pkg / apt / apk / dnf / pacman / zypper / gh_release / feature)
     participant Desk as LinuxInformationDesk
     participant Net as github.py / http.py / oci_registry.py
     participant Sys as Invoker / Filesystem
@@ -143,7 +144,7 @@ sequenceDiagram
     User->>CLI: nanolayer install <installer> <args>
     CLI->>Inst: Dispatch subcommand
 
-    alt Package Manager (apt-get / apt / aptitude / apk / dnf / pacman / zypper)
+    alt Package Manager (pkg / apt-get / apt / aptitude / apk / dnf / pacman / zypper)
         Inst->>Desk: Detect distro (OS_RELEASE_PATH)
         Inst->>Sys: Snapshot cache state (e.g., AptInstallSession)
         Inst->>Sys: Execute package install via Invoker
@@ -259,7 +260,7 @@ flowchart TB
         direction TB
         TrigRel["Trigger: push tag v* / workflow_dispatch"] --> BuildM["build matrix (4 native runners:<br/>x86_64 & aarch64 x gnu & musl)"]
         BuildM -->|"upload binary-*.tgz"| SmokeM["smoke-test matrix (4 bare containers:<br/>ubuntu, debian, alpine x2)"]
-        SmokeM -->|"all 4 pass & refs/tags/*"| PubRel["publish-release (SHA256SUMS + softprops/action-gh-release)<br/>prerelease if tag contains '-'"]
+        SmokeM -->|"all 4 pass & refs/tags/*"| PubRel["publish-release (SHA256SUMS + actions/attest-build-provenance + softprops/action-gh-release)<br/>prerelease if tag contains '-'"]
     end
 
     subgraph SEC ["pinact.yaml & lifecycle-watch.yaml (Maintenance & Supply-Chain)"]

@@ -8,7 +8,7 @@ Load the matching skill under `.agents/skills/` before starting specialized work
 
 | Task Domain | Skill Path | When to Use |
 |---|---|---|
-| **External Usage & Dockerfiles** | `.agents/skills/use-nanolayer-cli/SKILL.md` | Writing Dockerfiles or Dev Container Features that download/invoke `nanolayer`, selecting flags across the 9 `install` subcommands, or debugging `gh-release` asset/tag resolution. |
+| **External Usage & Dockerfiles** | `.agents/skills/use-nanolayer-cli/SKILL.md` | Writing Dockerfiles or Dev Container Features that download/invoke `nanolayer`, selecting flags across the 10 `install` subcommands, or debugging `gh-release` asset/tag resolution. |
 | **Installer & Resolver Code** | `.agents/skills/develop-installers-and-resolvers/SKILL.md` | Modifying `nanolayer/installers/**`, `nanolayer/cli/install.py`, `LinuxInformationDesk`, `Invoker`, `OCIRegistry`, or `gh_release` resolvers/archives. |
 | **Testing, Versioning & Releases** | `.agents/skills/verify-and-release/SKILL.md` | Running the 4-tier pytest suite, fixing `ruff`/`mypy` issues, building standalone PyInstaller binaries, or cutting `v*` prerelease/stable GitHub Releases. |
 | **Upkeep, EOL & CI Maintenance** | `.agents/skills/maintain-targets-and-ci/SKILL.md` | Updating `ci-targets.json`, running `scripts/check_eol.py`, bumping dependencies in `pyproject.toml`, editing `.github/workflows/*.yaml`, or updating SHA-pinned GitHub Actions (`pinact`). |
@@ -20,11 +20,12 @@ Load the matching skill under `.agents/skills/` before starting specialized work
 | Path | Purpose |
 |---|---|
 | `nanolayer/__main__.py` | Root Typer app (`--version`, `--release-version`, PyInstaller traceback guard). |
-| `nanolayer/cli/install.py` | CLI definitions for `apt-get`, `apt`, `aptitude`, `apk`, `dnf`, `pacman`, `zypper`, `gh-release`, and `devcontainer-feature`. |
-| `nanolayer/installers/` | Distro package installers (`apt_common.py`, `apt`, `apt_get`, `aptitude`, `apk`, `dnf`, `pacman`, `zypper`), `gh_release/`, and `devcontainer_feature/`. |
+| `nanolayer/cli/install.py` | CLI definitions for `pkg`, `apt-get`, `apt`, `aptitude`, `apk`, `dnf`, `pacman`, `zypper`, `gh-release`, and `devcontainer-feature`. |
+| `nanolayer/installers/` | Distro package installers (`pkg/`, `pkg_common.py`, `apt_common.py`, `apt`, `apt_get`, `aptitude`, `apk`, `dnf`, `pacman`, `zypper`), `gh_release/`, and `devcontainer_feature/`. |
 | `nanolayer/utils/` | `invoker.py` (root-checked shell execution + retries), `linux_information_desk.py` (`/etc/os-release` & arch probing), `http.py`, `github.py`, `oci_registry.py`, `settings.py`, `version.py`. |
 | `scripts/build_binary.sh` | Containerized PyInstaller `--onefile` builder for `glibc` (`manylinux_2_28`) and `musl` (`alpine`) targets. |
 | `scripts/check_eol.py` | Checks `ci-targets.json` against `endoflife.date` and syncs container image tags across workflows and tests. |
+| `scripts/relocate_repo.py` | Relocates `OWN_REPO` and `UPSTREAM_LINEAGE` across metadata, docs, and skills (`--status`, `--dry-run`, `--check`). |
 | `ci-targets.json` | Canonical manifest of supported Python minor cycles (`3.12`–`3.14`) and container base images + `sync_files`. |
 | `tests/` | 4-tier pytest suite (`helpers.py` `@devcontainers/cli` harness, `test_release_readiness.py`, `test_packaging.py`, `test_binary_smoke.py`, unit & integration tests). |
 | `docs/architecture.md` | Deep-dive reference on internal architecture, resolver pipelines, and CI workflows. |
@@ -35,7 +36,7 @@ Load the matching skill under `.agents/skills/` before starting specialized work
 
 `tests/test_release_readiness.py` and CI enforce strict guardrails—never violate these when proposing edits:
 
-1. **GitHub Releases Only (No PyPI)**: `nanolayer` ships standalone Linux binaries (`x86_64` & `aarch64` across `gnu` & `musl`) + `SHA256SUMS` exclusively via `.github/workflows/release-binaries.yaml` (`mamanakis/nanolayer`). Never re-introduce `.github/workflows/python-publish.yaml`, `twine`, or `pypiserver`.
+1. **GitHub Releases Only (No PyPI)**: `nanolayer` ships standalone Linux binaries (`x86_64` & `aarch64` across `gnu` & `musl`) + `SHA256SUMS` + SLSA build provenance attestations exclusively via `.github/workflows/release-binaries.yaml` (`mamanakis/nanolayer`). Never re-introduce `.github/workflows/python-publish.yaml`, `twine`, or `pypiserver`.
 2. **LF Line Endings on Shell Scripts**: `scripts/build_binary.sh` and `.devcontainer/setup.sh` **must** retain LF (`\n`) line endings—even when edited on Windows. `scripts/check_eol.py` uses `_write_lf_text()` for the same reason.
 3. **SHA-Pinned GitHub Actions**: Every `uses:` reference in `.github/workflows/*.yaml` (except local `./` actions) must be pinned to a full 40-character commit SHA with a `# vX.Y.Z` trailing comment (`pinact run --check` enforces this on PRs).
 4. **Target & Dependency Synchronization**:

@@ -22,4 +22,4 @@
 - **Usage & CLI Reference**: See [`README.md`](README.md) and [`.agents/skills/use-nanolayer-cli/SKILL.md`](.agents/skills/use-nanolayer-cli/SKILL.md).
 - **Architecture & Internals**: See [`docs/architecture.md`](docs/architecture.md).
 - **Bug Reports**: Open an issue using the repository's GitHub Issues tab and include the target container image, architecture, and `nanolayer --version` output.
-- **Security Vulnerabilities**: Do **not** open public issues for security vulnerabilities. Report them privately through GitHub Security Advisories as configured in [`.github/ISSUE_TEMPLATE/config.yml`](.github/ISSUE_TEMPLATE/config.yml).
+- **Security Vulnerabilities**: Do **not** open public issues for security vulnerabilities. See [`SECURITY.md`](SECURITY.md) and report them privately through GitHub Security Advisories as configured in [`.github/ISSUE_TEMPLATE/config.yml`](.github/ISSUE_TEMPLATE/config.yml).
