@@ -27,7 +27,7 @@ class ReleaseResolver:
 
     GIT_VERSION_TAG_REGEX = r"(?:tags\/)([0-9A-Za-z+\-\_|.]+)\\?$"
     PRERELEASE_TAG_REGEX = re.compile(
-        r"(?i)(?:(?:^|[-._/])(?:alpha|beta|rc|pre|preview|dev|nightly|canary|snapshot)(?:[-._]?\d+)*"
+        r"(?i)(?:(?:^|[-._/])(?:alpha|beta|rc|pre|preview|dev|nightly|canary|snapshot)(?:[-._]?\d+(?:[-._]\d+)*)?"
         r"|\d(?:alpha|beta|rc)\d*"
         r"|(?:^|[-._/])v?\d+\.\d+\.\d+-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)"
         r"(?:\+[0-9A-Za-z.-]+)?$"
