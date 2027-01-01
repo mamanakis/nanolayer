@@ -4,6 +4,7 @@
 import argparse
 import http.client
 import json
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -154,9 +155,10 @@ def run_lifecycle_check(
     warn_days_override: int | None = None,
     apply_upgrades: bool = False,
     upgrade_newer: bool = False,
-    fetcher: Any = fetch_product_cycles,
+    fetcher: Any = None,
 ) -> dict[str, Any]:
     effective_today = today or datetime.now(timezone.utc).date()
+    effective_fetcher = fetcher if fetcher is not None else fetch_product_cycles
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     warn_days = (
         warn_days_override
@@ -168,7 +170,7 @@ def run_lifecycle_check(
 
     def _get_cycles(product: str) -> list[dict[str, Any]]:
         if product not in cache:
-            cache[product] = fetcher(product)
+            cache[product] = effective_fetcher(product)
         return cache[product]
 
     results: list[TargetCheckResult] = []
@@ -378,6 +380,13 @@ def format_markdown_report(report: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def has_unupgraded_eol(report: dict[str, Any]) -> bool:
+    return any(
+        item.get("status") == "eol" and not item.get("upgraded_image")
+        for item in report.get("results", [])
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -400,6 +409,11 @@ def main(argv: list[str] | None = None) -> int:
         "--upgrade-newer",
         action="store_true",
         help="Also upgrade active container targets when a newer LTS/stable cycle exists",
+    )
+    parser.add_argument(
+        "--fail-on-eol",
+        action="store_true",
+        help="Exit non-zero if any tracked Python or container target remains EOL",
     )
     parser.add_argument("--json-report", default=None, help="Write JSON report to path")
     parser.add_argument(
@@ -428,6 +442,19 @@ def main(argv: list[str] | None = None) -> int:
         _write_lf_text(Path(args.json_report), json.dumps(report, indent=2) + "\n")
     if args.markdown_report:
         _write_lf_text(Path(args.markdown_report), markdown)
+
+    if args.fail_on_eol and has_unupgraded_eol(report):
+        eol_names = [
+            str(item["name"])
+            for item in report.get("results", [])
+            if item.get("status") == "eol" and not item.get("upgraded_image")
+        ]
+        print(
+            f"Error: un-upgraded EOL target(s) detected: {', '.join(eol_names)}",
+            file=sys.stderr,
+            flush=True,
+        )
+        return 1
 
     return 0
 

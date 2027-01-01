@@ -4,10 +4,14 @@ import os
 import shlex
 import tempfile
 import warnings
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
+from nanolayer.installers.pkg_common import (
+    parse_package_specs,
+    resolve_package_specs,
+)
 from nanolayer.utils.invoker import Invoker
 from nanolayer.utils.linux_information_desk import LinuxInformationDesk
 
@@ -27,20 +31,14 @@ DEBIAN_LIKE_RELEASE_IDS = frozenset(
 
 
 def is_debian_like_distro() -> bool:
-    return (
-        LinuxInformationDesk.get_release_id(id_like=True)
-        in DEBIAN_LIKE_RELEASE_IDS
+    return LinuxInformationDesk.is_release_or_path_fallback(
+        DEBIAN_LIKE_RELEASE_IDS, ("apt-get",)
     )
 
 
 def clean_apt_packages(packages: list[str]) -> list[str]:
-    cleaned_packages = [package.strip() for package in packages if package.strip()]
-    if not cleaned_packages:
-        raise ValueError("packages cannot be empty")
-    for package in cleaned_packages:
-        if package.startswith("-"):
-            raise ValueError(f"invalid package name: {package}")
-    return cleaned_packages
+    specs = parse_package_specs(packages)
+    return ["|".join(spec) for spec in specs]
 
 
 class AptInstallSession:
@@ -59,6 +57,21 @@ class AptInstallSession:
         self._added_ppas: list[str] = []
         self._temporary_packages: list[str] = []
 
+    @staticmethod
+    def _is_apt_candidate_available(candidate: str) -> bool:
+        quoted = shlex.quote(candidate)
+        return (
+            Invoker.invoke(
+                f"apt-get -s install {quoted}", raise_on_failure=False
+            )
+            == 0
+        )
+
+    def resolve_packages(
+        self, specs: Sequence[tuple[str, ...]]
+    ) -> list[str]:
+        return resolve_package_specs(specs, self._is_apt_candidate_available)
+
     def ensure_temporary_package(
         self, package: str, *, no_install_recommends: bool = False
     ) -> None:
@@ -68,6 +81,24 @@ class AptInstallSession:
         flags = " --no-install-recommends" if no_install_recommends else ""
         Invoker.invoke_with_transient_retry(f"apt-get install -y{flags} {name}")
         self._temporary_packages.append(name)
+
+    def ensure_ephemeral_packages(
+        self,
+        ephemeral_specs: Sequence[tuple[str, ...]],
+        *,
+        permanent_packages: Sequence[str] = (),
+        no_install_recommends: bool = True,
+    ) -> None:
+        resolved_ephemeral = self.resolve_packages(ephemeral_specs)
+        permanent_set = set(permanent_packages)
+        seen: set[str] = set()
+        for pkg in resolved_ephemeral:
+            if pkg in seen or pkg in permanent_set:
+                continue
+            seen.add(pkg)
+            self.ensure_temporary_package(
+                pkg, no_install_recommends=no_install_recommends
+            )
 
     def add_ppas(
         self,

@@ -17,22 +17,22 @@ The checklist below tracks the remaining work required to ship **`v1.0.0`** and 
 
 Eliminate brittle shell conditionals and `NL-*` workarounds in downstream Dockerfiles and Wave 0 Dev Container Features (`gh-release`, `apt-get-packages`, `npm-package`, `pipx-package`, `asdf-package`, `homebrew-package`):
 
-- [ ] **Support `|` fallback package candidates (`pkgA|pkgB`)**:
+- [x] **Support `|` fallback package candidates (`pkgA|pkgB`)**:
   - Parse `|`-delimited candidate tokens across distro installers (`apt-get`, `apt`, `aptitude`, `apk`, `dnf`, `pacman`, `zypper`) while preserving leading-`-` flag-injection validation on every alternative.
   - Resolve and install the first available candidate per package manager (for example `netcat-openbsd|netcat` or `gpg|gnupg2`), failing clearly only when none of the candidates exist.
   - Add offline unit tests for candidate probing/quoting and update `.agents/skills/use-nanolayer-cli/SKILL.md` + `README.md` with fallback syntax examples.
-- [ ] **Add cross-distro `nanolayer install pkg` auto-dispatch subcommand**:
+- [x] **Add cross-distro `nanolayer install pkg` auto-dispatch subcommand**:
   - Dispatch automatically via `LinuxInformationDesk` (with `PATH` fallback) to `apt-get`, `apk`, `dnf`, `pacman`, or `zypper` while honoring `|` candidate syntax so downstream Wave 0 scripts can install OS prerequisites in one distro-agnostic call.
-- [ ] **Support `--ephemeral` temporary build-dependency cleanup (`NL-BUILD-DEPS`)**:
+- [x] **Support `--ephemeral` temporary build-dependency cleanup (`NL-BUILD-DEPS`)**:
   - Generalize `AptInstallSession.ensure_temporary_package()` into a first-class `--ephemeral <pkg1,pkg2>` option across distro installers (and `install pkg`) that snapshots pre-existing installation state, installs missing build helpers (such as `gcc,make,python3-dev`), and purges newly added helpers inside the same `RUN` layer.
-- [ ] **Add `PATH`-based fallback for unrecognized Linux derivatives**:
+- [x] **Add `PATH`-based fallback for unrecognized Linux derivatives**:
   - Keep `/etc/os-release` (`ID` and `ID_LIKE`) primary in `LinuxInformationDesk` and installer guards, and fall back with a logged warning to probing available package manager binaries in `PATH` (`apt-get`, `apk`, `dnf`/`dnf5`/`microdnf`/`tdnf`/`yum`, `pacman`, `zypper`) when `get_release_id(id_like=True)` returns `None`.
   - Add unit coverage in `tests/utils/test_os_parity.py` verifying unknown derivative `/etc/os-release` files degrade gracefully instead of raising `AssertionError`.
-- [ ] **Harden target `musl` detection inside frozen PyInstaller binaries (`NL-LIBC-MUSL`)**:
+- [x] **Harden target `musl` detection inside frozen PyInstaller binaries (`NL-LIBC-MUSL`)**:
   - Because `platform.libc_ver()` inspects the Python interpreter's own binary rather than the host container, supplement `AssetResolver._target_abi()` with target filesystem loader checks (`/etc/alpine-release` and `/lib/ld-musl-*.so*`) so `musl` containers beyond Alpine (such as Void musl or Chimera) never misclassify as `glibc`.
-- [ ] **Add rootless `nanolayer install gh-release --dry-run [--json]` resolution probe**:
+- [x] **Add rootless `nanolayer install gh-release --dry-run [--json]` resolution probe**:
   - Resolve the tag (`ReleaseResolver`) and winning asset (`AssetResolver`) without requiring root privileges, downloading payloads, or writing to `/usr/local/bin`, enabling downstream `/feature analyze` and `scripts/audit_conventions.py` to test whether custom `--asset-regex` workarounds can be retired offline/rootlessly.
-- [ ] **Pass native retry flags on RPM package managers**:
+- [x] **Pass native retry flags on RPM package managers**:
   - Complement `Invoker.invoke_with_transient_retry` and APT's ephemeral `99nanolayer-retries` by passing `--setopt=retries=<N>` (honoring `NANOLAYER_NETWORK_RETRIES`) on `dnf`, `dnf5`, and `microdnf` commands, and update `tests/installers/dnf/test_dnf_unit.py`.
 
 ---
@@ -41,20 +41,20 @@ Eliminate brittle shell conditionals and `NL-*` workarounds in downstream Docker
 
 Harden release verifiability, enforce active non-EOL targets, and lock down public CLI/metadata contracts before tagging `v1.0.0`:
 
-- [ ] **Add GitHub build provenance attestations to `release-binaries.yaml`**:
+- [x] **Add GitHub build provenance attestations to `release-binaries.yaml`**:
   - Add `actions/attest-build-provenance` (SHA-pinned via `pinact`, with `id-token: write` and `attestations: write` job permissions) in `publish-release` over `dist/*.tgz` and `dist/SHA256SUMS` prior to `softprops/action-gh-release`.
   - Update `tests/test_release_readiness.py` to guard the provenance step and permissions.
-- [ ] **Author `SUPPORT.md` and add `--fail-on-eol` enforcement to `scripts/check_eol.py`**:
+- [x] **Author `SUPPORT.md` and add `--fail-on-eol` enforcement to `scripts/check_eol.py`**:
   - Codify the strict non-EOL policy matching downstream governance: EOL Linux distros and EOL Python cycles are never maintained, and CI runs exclusively against active targets in `ci-targets.json`.
   - Add `--fail-on-eol` to `scripts/check_eol.py` (covered in `tests/utils/test_lifecycle_watch.py`) so CI/release preflight can fail hard if an un-upgraded EOL target slips into `ci-targets.json`.
-- [ ] **Guarantee `devcontainer-feature` forward-compatibility with downstream `"x-thin"` & `"deprecatedIds"` metadata**:
+- [x] **Guarantee `devcontainer-feature` forward-compatibility with downstream `"x-thin"` & `"deprecatedIds"` metadata**:
   - Add explicit unit coverage in `tests/installers/devcontainer_feature/test_oci_feature_installer.py` confirming `Feature` metadata parsing cleanly tolerates `"x-thin"`, `"deprecatedIds"`, `"legacyIds"`, and `"dependsOn"` without failing or emitting noisy warnings during thin-feature redirects.
-- [ ] **Add static readiness assertions for `AGENTS.md` and `.agents/skills/`**:
+- [x] **Add static readiness assertions for `AGENTS.md` and `.agents/skills/`**:
   - Extend `tests/test_release_readiness.py` to verify `AGENTS.md` and all four `.agents/skills/*/SKILL.md` files exist, carry valid frontmatter, and stay synchronized with `nanolayer/cli/install.py` subcommands and workflow names.
-- [ ] **Audit dependency bounds and working-tree hygiene**:
+- [x] **Audit dependency bounds and working-tree hygiene**:
   - Confirm `[project.dependencies]` upper bounds in `pyproject.toml` remain at major-version boundaries (`<3.0.0`, `<1.0.0`, `<9.0.0`) so downstream editable/source users do not hit minor-version solver conflicts.
   - Ensure no stale `uv.lock` or build artifacts are tracked in Git (`git status --ignored`).
-- [ ] **Freeze CLI subcommand and option names for `v1.0.0` drop-in compatibility**:
+- [x] **Freeze CLI subcommand and option names for `v1.0.0` drop-in compatibility**:
   - Lock and test all `nanolayer/cli/install.py` flags (`--clean-ppas`, `--clean-cache`, `--preserve-apt-list`, `--preserve-apk-cache`, `--preserve-sync-db`, `--prerelease`, `--option`, `--env`, `--remote-user`, etc.) in `tests/cli/test_cli_install.py` so `v1.0.0` is a zero-breakage drop-in binary replacement for existing Dev Container Features.
 
 ---
@@ -63,18 +63,18 @@ Harden release verifiability, enforce active non-EOL targets, and lock down publ
 
 Provide cohesive handoff documentation aligned with downstream `docs/nanolayer-reference.md` and `MAINTAINING.md`:
 
-- [ ] **Author `MAINTAINING.md` ("How This Repo Runs Itself") with Mermaid CI/CD Topology**:
+- [x] **Author `MAINTAINING.md` ("How This Repo Runs Itself") with Mermaid CI/CD Topology**:
   - Include an end-to-end Mermaid workflow/script diagram and script-to-workflow decision table covering `ci-targets.json` + `scripts/check_eol.py` (`lifecycle-watch.yaml`), `scripts/relocate_repo.py`, SHA-pinning (`pinact.yaml` + `PINACT_TOKEN`), fork-friendly schedule toggling (`ENABLE_SCHEDULED_MAINTENANCE`), grouped Dependabot PRs, the Trivy `CRITICAL` runtime-dependency gate, and `v*` tag releases.
-- [ ] **Publish the Downstream `NL-*` Workaround Retirement & CLI Reference Matrix**:
+- [x] **Publish the Downstream `NL-*` Workaround Retirement & CLI Reference Matrix**:
   - Update `.agents/skills/use-nanolayer-cli/SKILL.md` and `CHANGELOG.md` with an explicit `fixed_in_nanolayer` table mapping downstream workaround IDs (`NL-ARCH-X86` bare `x86` fallback, `NL-LIBC-MUSL` target musl loader + `64bit` alias, `NL-COMPACT-ARCH` compact `<os><arch>` + `_static` preference, `NL-BUILD-DEPS` `--ephemeral` build helpers) and reconciling the exact `v1.0.0` subcommands/flags (clarifying that `--clean-ppas` and `--preserve-apt-list` remain supported while `npm`/`pipx` belong in Wave 0 features rather than `nanolayer` CLI subcommands).
-- [ ] **Author `CHANGELOG.md` for `v1.0.0`**:
+- [x] **Author `CHANGELOG.md` for `v1.0.0`**:
   - Summarize multi-distro & `pkg` auto-dispatch support (`apt`/`apt-get`/`aptitude`, `apk`/Wolfi, `dnf`, `pacman`, `zypper`, `|` fallbacks, `--ephemeral`), `gh-release` (`--dry-run`, `sha256:` digest verification, `.zst`/`.xz` decompression, strict `musl`/arch filtering), `devcontainer-feature` (`"x-thin"`/`"deprecatedIds"` compatibility, multi-arch OCI indexes, attestation-layer filtering, secret-safe token forwarding), standalone GNU/musl binaries + `SHA256SUMS` + provenance attestations, removal of PyPI publishing, and `.agents/skills/` playbooks.
 
 ---
 
 ## 4. Phase 4: Smart Integration Test Packing, `v1.0.0` Rehearsal & Final Release Cut
 
-- [ ] **Compact container integration scenarios via orthogonal flag packing**:
+- [x] **Compact container integration scenarios via orthogonal flag packing**:
   - Audit `tests/installers/**` to pack independent non-default flags and single-layer hygiene assertions into minimal container builds on active non-EOL images, keeping native `amd64` and `ubuntu-24.04-arm` CI runtime low while preserving 100% option and rollback coverage.
 - [ ] **Verify full cloud CI suite on `main`**:
   - Trigger `.github/workflows/run-tests.yaml` (`stage=all`) on `main` and confirm `lint-and-typecheck`, `security-scan`, `unit-tests` (`3.12`–`3.14`), `packaging-test`, native `amd64`/`arm64` `run-tests`, `registry-integration`, and `binary-smoke-test` all pass cleanly.
@@ -132,12 +132,11 @@ Requires Docker + `@devcontainers/cli` (and `GITHUB_TOKEN` recommended to avoid 
    ```bash
    python -m pytest -m integration -v tests/installers/apt
    ```
-3. **`apt_get` (Debian `amd64` → Ubuntu PPA → Debian `arm64` → rollback)**:
+3. **`apt_get` (Debian `amd64` + rollback → Ubuntu PPA → Debian `arm64`)**:
    ```bash
-   python -m pytest -m integration -v tests/installers/apt_get -k "bookworm and amd64"
+   python -m pytest -m integration -v tests/installers/apt_get -k "bookworm-amd64-rollback"
    python -m pytest -m integration -v tests/installers/apt_get -k "ubuntu"
    python -m pytest -m integration -v tests/installers/apt_get -k "arm64"
-   python -m pytest -m integration -v tests/installers/apt_get -k "rollback"
    ```
 4. **`aptitude` (single Debian `amd64` container)**:
    ```bash
@@ -149,17 +148,16 @@ Requires Docker + `@devcontainers/cli` (and `GITHUB_TOKEN` recommended to avoid 
    python -m pytest -m integration -v tests/installers/pacman
    python -m pytest -m integration -v tests/installers/zypper
    ```
-6. **`gh_release` (one release pattern at a time)**:
+6. **`gh_release` (compacted Debian `amd64`, Alpine `musl`, & Debian `arm64` scenarios)**:
    ```bash
-   python -m pytest -m integration -v tests/installers/gh_release -k "cli/cli"
-   python -m pytest -m integration -v tests/installers/gh_release -k "chisel"
-   python -m pytest -m integration -v tests/installers/gh_release -k "bitwarden"
+   python -m pytest -m integration -v tests/installers/gh_release -k "debian-amd64"
    python -m pytest -m integration -v tests/installers/gh_release -k "alpine"
    python -m pytest -m integration -v tests/installers/gh_release -k "arm64"
    ```
-7. **`devcontainer_feature` (Debian `amd64` OCI feature & cleanup)**:
+7. **`devcontainer_feature` (Debian `amd64` & `arm64` OCI feature & cleanup)**:
    ```bash
-   python -m pytest -m integration -v tests/installers/devcontainer_feature
+   python -m pytest -m integration -v tests/installers/devcontainer_feature -k "amd64"
+   python -m pytest -m integration -v tests/installers/devcontainer_feature -k "arm64"
    ```
 8. **Live OCI Registry & GitHub `401` fallback check**:
    ```bash

@@ -2,10 +2,10 @@ import shlex
 
 from nanolayer.installers.apt_common import (
     apt_install_session,
-    clean_apt_packages,
     is_debian_like_distro,
 )
 from nanolayer.installers.apt_get.apt_get_installer import AptGetInstaller
+from nanolayer.installers.pkg_common import parse_package_specs
 from nanolayer.utils.invoker import Invoker
 
 
@@ -35,12 +35,19 @@ class AptInstaller:
         clean_ppas: bool = True,
         clean_cache: bool = True,
         preserve_apt_list: bool = True,
+        ephemeral: list[str] | None = None,
     ) -> None:
         assert (
             cls.is_debian_like()
         ), "apt should be used on debian-like linux distribution (debian, ubuntu, raspian  etc)"
 
-        package_args = shlex.join(clean_apt_packages(packages))
+        package_specs = parse_package_specs(packages, allow_empty=bool(ephemeral))
+        ephemeral_specs = (
+            parse_package_specs(ephemeral, allow_empty=True) if ephemeral else []
+        )
+        if not package_specs and not ephemeral_specs:
+            raise ValueError("packages cannot be empty")
+
         with apt_install_session(
             "apt clean",
             clean_ppas=clean_ppas,
@@ -54,6 +61,15 @@ class AptInstaller:
                     is_ubuntu=AptGetInstaller.is_ubuntu(),
                     force_on_non_ubuntu=force_ppas_on_non_ubuntu,
                 )
-            Invoker.invoke_with_transient_retry(
-                f"apt install -y --no-install-recommends {package_args}"
-            )
+            resolved_packages = session.resolve_packages(package_specs)
+            if ephemeral_specs:
+                session.ensure_ephemeral_packages(
+                    ephemeral_specs,
+                    permanent_packages=resolved_packages,
+                    no_install_recommends=True,
+                )
+            if resolved_packages:
+                package_args = shlex.join(resolved_packages)
+                Invoker.invoke_with_transient_retry(
+                    f"apt install -y --no-install-recommends {package_args}"
+                )

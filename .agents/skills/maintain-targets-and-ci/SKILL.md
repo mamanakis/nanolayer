@@ -22,6 +22,9 @@ Use this skill when updating Python versions, container base images, dependencie
 
   # Apply EOL-window upgrades (or add --upgrade-newer for newer active LTS/stable cycles)
   python3 scripts/check_eol.py --apply-upgrades
+
+  # Release/CI preflight gate: fail non-zero if any un-upgraded EOL target remains (per SUPPORT.md)
+  python3 scripts/check_eol.py --fail-on-eol
   ```
 - **Adding or changing a container image manually**:
   - Update **both** `ci-targets.json` and every file listed in `sync_files`! `test_ci_targets_manifest_maintenance_guards_and_repo_override` in `tests/test_release_readiness.py` fails immediately if any `image` in `ci-targets.json` is missing from any of its `sync_files`, or if any Python cycle in `ci-targets.json` is missing from `.github/workflows/run-tests.yaml`.
@@ -41,7 +44,7 @@ Use this skill when updating Python versions, container base images, dependencie
    - `test_run_tests_workflow_uses_native_arm64_and_caching` asserts the **exact count** of pip-cached `actions/setup-python` steps (`cache: "pip"` == `7` and `cache-dependency-path: "pyproject.toml"` == `7`). If you add or remove a Python job in `run-tests.yaml`, enable pip caching on it **and** update the count assertion in `tests/test_release_readiness.py` in the same commit.
    - Keep `tests/installers/{apk,apt_get}` and `tests/installers/gh_release` containing at least one `linux/arm64` test case so neither ARM64 matrix leg exits with 0 collected tests (pytest exit code 5).
 3. **`release-binaries.yaml` Exact Assertions**:
-   - Must trigger on `push.tags: ["v*"]` and `workflow_dispatch`, build all 4 `EXPECTED_RELEASE_TARGETS`, generate and verify `SHA256SUMS` (`sha256sum -c SHA256SUMS`), and set `prerelease: ${{ contains(github.ref_name, '-') }}` and `generate_release_notes: true`.
+   - Must trigger on `push.tags: ["v*"]` and `workflow_dispatch`, build all 4 `EXPECTED_RELEASE_TARGETS`, generate and verify `SHA256SUMS` (`sha256sum -c SHA256SUMS`), attest build provenance via `actions/attest-build-provenance` (`id-token: write`, `attestations: write`) before `softprops/action-gh-release`, and set `prerelease: ${{ contains(github.ref_name, '-') }}` and `generate_release_notes: true`.
    - Never create `.github/workflows/python-publish.yaml`.
 
 ---

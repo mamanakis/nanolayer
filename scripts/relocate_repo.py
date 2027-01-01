@@ -23,6 +23,12 @@ SETTINGS_REL_PATH = Path("nanolayer/utils/settings.py")
 PYPROJECT_REL_PATH = Path("pyproject.toml")
 README_REL_PATH = Path("README.md")
 AGENTS_REL_PATH = Path("AGENTS.md")
+ROOT_DOC_REL_PATHS = (
+    AGENTS_REL_PATH,
+    Path("MAINTAINING.md"),
+    Path("SUPPORT.md"),
+    Path("CHANGELOG.md"),
+)
 ISSUE_CONFIG_REL_PATH = Path(".github/ISSUE_TEMPLATE/config.yml")
 CLI_SKILL_REL_PATH = Path(".agents/skills/use-nanolayer-cli/SKILL.md")
 ARCHITECTURE_DOC_REL_PATH = Path("docs/architecture.md")
@@ -307,9 +313,10 @@ def relocate_repository(
 
 def _iter_scanned_files(root: Path, excluded: set[Path]) -> list[Path]:
     discovered: list[Path] = []
-    agents_path = root / AGENTS_REL_PATH
-    if agents_path.is_file() and agents_path.resolve() not in excluded:
-        discovered.append(agents_path)
+    for rel_md in ROOT_DOC_REL_PATHS:
+        md_path = root / rel_md
+        if md_path.is_file() and md_path.resolve() not in excluded:
+            discovered.append(md_path)
     for dir_name in SCAN_DIRS:
         scan_dir = root / dir_name
         if not scan_dir.is_dir():

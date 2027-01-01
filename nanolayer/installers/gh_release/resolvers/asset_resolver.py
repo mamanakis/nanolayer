@@ -1,5 +1,7 @@
+import glob
 import json
 import logging
+import os
 import platform
 import re
 from collections.abc import Callable
@@ -74,6 +76,11 @@ class AssetResolver:
         r"(?i)[_.-](?:baseline|profile|profiling|fips|standard)(?=[_.-]|$)"
     )
     STATIC_TOKEN = re.compile(r"(?i)(?:[_.-]static(?=[_.-]|$)|^static[_.-])")
+    ALPINE_RELEASE_PATH = "/etc/alpine-release"
+    MUSL_LOADER_GLOBS: tuple[str, ...] = (
+        "/lib/ld-musl-*.so*",
+        "/usr/lib/ld-musl-*.so*",
+    )
 
     class PlatformType(Enum):
         WINDOWS = "WINDOWS"
@@ -220,12 +227,21 @@ class AssetResolver:
             markers.add(LinuxInformationDesk.Architecture.x86_64)
         return markers
 
-    @staticmethod
+    @classmethod
+    def _has_musl_loader(cls) -> bool:
+        if os.path.exists(cls.ALPINE_RELEASE_PATH):
+            return True
+        return any(glob.glob(pattern) for pattern in cls.MUSL_LOADER_GLOBS)
+
+    @classmethod
     def _target_abi(
+        cls,
         distro: LinuxInformationDesk.LinuxReleaseID | None,
         distro_like: LinuxInformationDesk.LinuxReleaseID | None,
     ) -> str:
         if LinuxInformationDesk.LinuxReleaseID.alpine in (distro, distro_like):
+            return "musl"
+        if distro is None and distro_like is None and cls._has_musl_loader():
             return "musl"
         libc = platform.libc_ver()[0].lower()
         if libc in {"glibc", "musl"}:

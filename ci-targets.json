@@ -30,8 +30,7 @@
       "image_template": "debian:{codename_lower}-slim",
       "sync_files": [
         ".github/workflows/release-binaries.yaml",
-        "tests/test_binary_smoke.py",
-        "tests/installers/devcontainer_feature/test_oci_feature_installer.py"
+        "tests/test_binary_smoke.py"
       ]
     },
     "alpine": {

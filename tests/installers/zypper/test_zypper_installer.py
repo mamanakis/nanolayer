@@ -34,26 +34,26 @@ def test_is_suse_like(
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    ("packages", "test_command", "image", "expected_result", "docker_platform"),
+    ("packages", "extra_flags", "test_command", "image", "expected_result", "docker_platform"),
     [
-        (
-            "jq",
-            "jq --version",
+        pytest.param(
+            '"nanolayer-missing-xyz|jq"',
+            "--ephemeral patch",
+            (
+                "jq --version && ! rpm -q patch >/dev/null 2>&1 && "
+                'PYTHONPATH="$NL_PYTHONPATH" python3 -m nanolayer install pkg which --no-clean-cache && '
+                "which jq"
+            ),
             "opensuse/leap:15.6",
             0,
             "linux/amd64",
-        ),
-        (
-            "jq",
-            "jq --version",
-            "opensuse/tumbleweed",
-            0,
-            "linux/amd64",
+            id="opensuse-leap-15.6-amd64",
         ),
     ],
 )
 def test_zypper_install_integration(
     packages: str,
+    extra_flags: str,
     test_command: str,
     image: str,
     expected_result: int,
@@ -61,7 +61,9 @@ def test_zypper_install_integration(
 ) -> None:
     pythonpath = get_container_pythonpath(image=image, docker_platform=docker_platform)
     full_test_command = (
-        f"PYTHONPATH={pythonpath} python3 -m nanolayer install zypper {packages} && "
+        f"export NL_PYTHONPATH={pythonpath} && "
+        f"! rpm -q patch >/dev/null 2>&1 && "
+        f'PYTHONPATH="$NL_PYTHONPATH" python3 -m nanolayer install zypper {packages} {extra_flags} && '
         f"{test_command}"
     )
 

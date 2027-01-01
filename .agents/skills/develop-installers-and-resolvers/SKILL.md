@@ -9,13 +9,13 @@ Use this skill when implementing bug fixes or new capabilities inside `nanolayer
 
 ## 1. Package Manager Installer Contract (`nanolayer/installers/`)
 
-Every distro installer (`apt_common.py` + `apt`/`apt_get`/`aptitude`, `apk`, `dnf`, `pacman`, `zypper`) must uphold five invariants:
+Every distro installer (`apt_common.py` + `apt`/`apt_get`/`aptitude`, `apk`, `dnf`, `pacman`, `zypper`, plus cross-distro `pkg/pkg_installer.py` and shared `pkg_common.py`) must uphold five invariants:
 
-1. **Distro Guard**: Check `LinuxInformationDesk.get_release_id(id_like=True)` (or helper like `is_debian_like()`, `is_apk_based()`, `is_rhel_or_fedora_like()`, `is_arch_like()`, `is_suse_like()`) and fail fast with a clear `AssertionError` if invoked on an incompatible distro.
-2. **Input Sanitization**:
-   - Strip whitespace from every package/PPA entry and drop empty items; raise `ValueError("packages cannot be empty")` if none remain.
-   - Reject any package or PPA token starting with `"-"` (`raise ValueError(f"invalid package name: {package}")`) to block option/flag injection.
-   - Format command arguments exclusively with `shlex.join(cleaned_packages)` and `shlex.quote(...)`.
+1. **Distro Guard & Unknown-Derivative `PATH` Fallback**: Check `LinuxInformationDesk.is_release_or_path_fallback(...)` (`is_debian_like()`, `is_apk_based()`, `is_rhel_or_fedora_like()`, `is_arch_like()`, `is_suse_like()`), which keeps `/etc/os-release` primary, falls back with a warning to probing `PATH` only when `get_release_id(id_like=True)` returns `None`, and fails fast with a clear `AssertionError` on known incompatible distros.
+2. **Input Sanitization & `|` Fallback Candidates (`pkg_common.py`)**:
+   - Parse package specs with `parse_package_specs()`, stripping whitespace, rejecting empty entries or empty `|` branches, and rejecting any candidate starting with `"-"` (`raise ValueError(f"invalid package name: {part}")`).
+   - Resolve multi-candidate specs via `resolve_package_specs()` (`PackageCandidateNotFoundError` when none exist) and track missing `--ephemeral` helpers via `select_missing_ephemeral()` so pre-existing packages are never purged.
+   - Format command arguments exclusively with `shlex.join(...)` and `shlex.quote(...)`.
 3. **Executable Presence Check**: Where multiple frontends or optional tools exist (`dnf`/`dnf5`/`microdnf`/`tdnf`/`yum`, `pacman`, `zypper`), verify via `shutil.which(...)` and raise `FileNotFoundError` with an actionable message if absent.
 4. **Transient Network Retry on Install**: Use `Invoker.invoke_with_transient_retry(...)` for network-touching update/install commands (`apt update`, `apk add`, `dnf install`, `pacman -Sy`, `zypper install`), and plain `Invoker.invoke(...)` for local filesystem backup/cleanup commands.
 5. **Cleanup & Error Preservation in `finally`**:
@@ -37,7 +37,7 @@ Keep the three stages strictly decoupled so all heuristics remain offline-testab
 | Component | File | Key Invariants |
 |---|---|---|
 | **`ReleaseResolver`** | `resolvers/release_resolver.py` | Prefers `git ls-remote --tags` (`GIT_TERMINAL_PROMPT=0`) when `git` exists; falls back to GitHub Releases API (`github_urlopen`) on `_GitRemoteError` or when `git` is absent. Scopes to `release_tag_regex` *before* filtering prereleases. `GHReleaseInstaller` catches `AssetResolver.NoReleaseError` (e.g., when a Git tag points to a draft/prerelease) and retries `ReleaseResolver.resolve(..., use_github_api=True)`. |
-| **`AssetResolver`** | `resolvers/asset_resolver.py` | Tokenizes filenames via `_normalize_tokens` (`COMPOUND_PLATFORM_ARCH_REGEX` splits `linuxamd64` -> `linux-amd64`) and `_has_token`. Bare `arm` is never `ARM64`; bare `x86` is `x86_64` only when no explicit 64-bit x86 Linux/neutral sibling asset exists. Mandatory compatibility checks run first; preferences (`prefer(...)`, `STATIC_TOKEN`, `OPTIONAL_BUILD_FLAVORS`) only narrow surviving candidates and never revive rejected assets. Multi-binary requests match all binary names simultaneously (longest-first regex, order-independent). Format ties resolve via `FORMAT_PREFERENCE_ORDER`; variant ties (`VARIANT_SUFFIX`) raise `AssetResolverError` instructing the user to pass `--asset-regex`. |
+| **`AssetResolver`** | `resolvers/asset_resolver.py` | Tokenizes filenames via `_normalize_tokens` (`COMPOUND_PLATFORM_ARCH_REGEX` splits `linuxamd64` -> `linux-amd64`) and `_has_token`. `_target_abi()` checks `ID=alpine`, target filesystem musl loaders (`/etc/alpine-release`, `/lib/ld-musl-*.so*`, `/usr/lib/ld-musl-*.so*`), and `platform.libc_ver()`. Bare `arm` is never `ARM64`; bare `x86` is `x86_64` only when no explicit 64-bit x86 Linux/neutral sibling asset exists. Mandatory compatibility checks run first; preferences (`prefer(...)`, `STATIC_TOKEN`, `OPTIONAL_BUILD_FLAVORS`) only narrow surviving candidates and never revive rejected assets. Multi-binary requests match all binary names simultaneously (longest-first regex, order-independent). Format ties resolve via `FORMAT_PREFERENCE_ORDER`; variant ties (`VARIANT_SUFFIX`) raise `AssetResolverError` instructing the user to pass `--asset-regex`. `GHReleaseInstaller.resolve()` exposes rootless `--dry-run [--json]` resolution without downloading payloads or touching `--bin-location`. |
 | **`BinaryResolver` & `Archive`** | `resolvers/binary_resolver.py`, `utils/archive.py`, `utils/compressed_file.py` | Tar extraction must always pass `filter="tar"`; zip extraction must call `_validate_zip_member_path` before extracting (zip-slip guard). `GHReleaseInstaller` streams downloads to disk (`_stream_asset_to_path`), verifies `sha256:` digests via `hmac.compare_digest` before extraction, and unlinks `temp_asset_path` right after extraction to minimize peak layer disk usage. |
 
 ---

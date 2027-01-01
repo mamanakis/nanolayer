@@ -42,6 +42,7 @@ def test_is_rhel_or_fedora_like(
 
 
 def test_dnf_install_invokes_install_and_clean(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("NANOLAYER_NETWORK_RETRIES", raising=False)
     monkeypatch.setattr(DnfInstaller, "is_rhel_or_fedora_like", classmethod(lambda cls: True))
     monkeypatch.setattr(DnfInstaller, "_resolve_package_manager", staticmethod(lambda: "dnf"))
     invoked_commands: list[str] = []
@@ -55,12 +56,13 @@ def test_dnf_install_invokes_install_and_clean(monkeypatch: pytest.MonkeyPatch) 
     DnfInstaller.install(["jq", " curl "])
 
     assert invoked_commands == [
-        "dnf install -y --setopt=install_weak_deps=0 jq curl",
+        "dnf install -y --setopt=install_weak_deps=0 --setopt=retries=3 jq curl",
         "dnf clean all",
     ]
 
 
 def test_dnf_install_cleans_on_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("NANOLAYER_NETWORK_RETRIES", raising=False)
     monkeypatch.setattr(DnfInstaller, "is_rhel_or_fedora_like", classmethod(lambda cls: True))
     monkeypatch.setattr(DnfInstaller, "_resolve_package_manager", staticmethod(lambda: "dnf"))
     invoked_commands: list[str] = []
@@ -77,7 +79,7 @@ def test_dnf_install_cleans_on_failure(monkeypatch: pytest.MonkeyPatch) -> None:
         DnfInstaller.install(["nonexistent-pkg"])
 
     assert invoked_commands == [
-        "dnf install -y --setopt=install_weak_deps=0 nonexistent-pkg",
+        "dnf install -y --setopt=install_weak_deps=0 --setopt=retries=3 nonexistent-pkg",
         "dnf clean all",
     ]
 
@@ -127,26 +129,35 @@ def test_cli_install_dnf_command() -> None:
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    "packages,test_command,image,expected_result,docker_platform",
+    "packages,extra_flags,test_command,image,expected_result,docker_platform",
     [
-        (
-            "jq,which",
-            "jq --version && which jq",
+        pytest.param(
+            '"nanolayer-missing-xyz|jq,which"',
+            "--ephemeral patch",
+            "jq --version && which jq && ! rpm -q patch >/dev/null 2>&1",
             "almalinux:9",
             0,
             "linux/amd64",
+            id="almalinux-9-amd64",
         ),
-        (
+        pytest.param(
             "jq",
-            "jq --version",
+            "--no-clean-cache",
+            (
+                "jq --version && "
+                'PYTHONPATH="$NL_PYTHONPATH" python3 -m nanolayer install pkg which --ephemeral patch && '
+                "which jq && ! rpm -q patch >/dev/null 2>&1"
+            ),
             "rockylinux:9",
             0,
             "linux/amd64",
+            id="rockylinux-9-amd64",
         ),
     ],
 )
 def test_dnf_install_integration(
     packages: str,
+    extra_flags: str,
     test_command: str,
     image: str,
     expected_result: int,
@@ -154,7 +165,9 @@ def test_dnf_install_integration(
 ) -> None:
     pythonpath = get_container_pythonpath(image=image, docker_platform=docker_platform)
     full_test_command = (
-        f"PYTHONPATH={pythonpath} python3 -m nanolayer install dnf {packages} && "
+        f"export NL_PYTHONPATH={pythonpath} && "
+        f"! rpm -q patch >/dev/null 2>&1 && "
+        f'PYTHONPATH="$NL_PYTHONPATH" python3 -m nanolayer install dnf {packages} {extra_flags} && '
         f"{test_command}"
     )
 

@@ -72,9 +72,9 @@ jobs:
       - name: Install dependencies
         run: python -m pip install -e '.[dev]'
       - name: Lint with ruff
-        run: ruff check nanolayer tests
+        run: ruff check .
       - name: Type-check with mypy
-        run: mypy nanolayer tests
+        run: mypy nanolayer tests scripts
 
   security-scan:
     needs: [changes]

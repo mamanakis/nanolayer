@@ -1,11 +1,11 @@
 import json
+import logging
 import shlex
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Optional, Union
 
 import pytest
-from helpers import execute_current_python_in_container, get_container_pythonpath
 
 pytest.importorskip("pydantic")
 
@@ -276,32 +276,37 @@ def test_oci_feature_selects_payload_layer_when_attestation_layers_present(
     assert Path(downloaded_path).is_file()
 
 
-@pytest.mark.integration
-@pytest.mark.parametrize(
-    ("image", "docker_platform"),
-    [
-        ("debian:bookworm-slim", "linux/amd64"),
-    ],
-)
-def test_oci_feature_installer_integration(
-    image: str,
-    docker_platform: str,
+def test_feature_metadata_tolerates_x_thin_deprecated_legacy_and_depends_on(
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    pythonpath = get_container_pythonpath(image=image, docker_platform=docker_platform)
-    full_test_command = (
-        f"PYTHONPATH={pythonpath} python3 -m nanolayer install devcontainer-feature "
-        "ghcr.io/devcontainers-extra/features/bash-command:1.0.0 "
-        '--option command="touch /tmp/nanolayer-feature-ok" && '
-        "test -f /tmp/nanolayer-feature-ok"
-    )
+    payload = {
+        "id": "ripgrep",
+        "version": "1.0.0",
+        "deprecatedIds": ["rg-legacy"],
+        "legacyIds": ["ripgrep-old"],
+        "dependsOn": {
+            "ghcr.io/devcontainers/features/common-utils:2": {"installZsh": False}
+        },
+        "x-thin": {
+            "target": "ghcr.io/devcontainers-extra/features/gh-release:1",
+            "repo": "BurntSushi/ripgrep",
+        },
+        "x-custom-vendor": {"note": "extension"},
+        "options": {
+            "version": {"type": "string", "default": "latest"},
+        },
+    }
+    with caplog.at_level(logging.WARNING):
+        feature_meta = Feature.model_validate(payload)
 
-    assert 0 == execute_current_python_in_container(
-        test_command=full_test_command,
-        image=image,
-        setup_command=(
-            "apt-get update && "
-            "apt-get install -y --no-install-recommends ca-certificates && "
-            "rm -rf /var/lib/apt/lists/*"
-        ),
-        docker_platform=docker_platform,
-    )
+    assert caplog.records == []
+    assert feature_meta.id == "ripgrep"
+    assert feature_meta.deprecatedIds == ["rg-legacy"]
+    assert feature_meta.legacyIds == ["ripgrep-old"]
+    assert feature_meta.dependsOn == {
+        "ghcr.io/devcontainers/features/common-utils:2": {"installZsh": False}
+    }
+    assert feature_meta.x_thin == {
+        "target": "ghcr.io/devcontainers-extra/features/gh-release:1",
+        "repo": "BurntSushi/ripgrep",
+    }

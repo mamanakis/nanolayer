@@ -1,4 +1,6 @@
+import ast
 import json
+import re
 import shutil
 import subprocess
 import tomllib
@@ -38,6 +40,35 @@ def test_pyproject_release_metadata_and_typed_marker() -> None:
     classifiers = set(project["classifiers"])
     for minor in ("3.12", "3.13", "3.14"):
         assert f"Programming Language :: Python :: {minor}" in classifiers
+
+    deps = project["dependencies"]
+    expected_major_caps = {
+        "pydantic": "<3.0.0",
+        "pydantic-settings": "<3.0.0",
+        "typer": "<1.0.0",
+        "natsort": "<9.0.0",
+    }
+    for pkg_name, upper_cap in expected_major_caps.items():
+        matching = [
+            d
+            for d in deps
+            if d.startswith(f"{pkg_name}>=")
+        ]
+        assert len(matching) == 1 and upper_cap in matching[0], (
+            f"{pkg_name} must retain major-version upper bound {upper_cap!r}: {deps}"
+        )
+
+    assert project["optional-dependencies"]["dev"] == data["dependency-groups"]["dev"]
+    assert (REPO_ROOT / "SUPPORT.md").is_file()
+    if shutil.which("git") is not None and (REPO_ROOT / ".git").exists():
+        tracked_lock = subprocess.run(
+            ["git", "ls-files", "uv.lock"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        assert tracked_lock == "", "uv.lock must not be tracked in Git"
 
     assert (REPO_ROOT / "nanolayer" / "py.typed").is_file()
     pkg_data = data["tool"]["setuptools"]["package-data"]["nanolayer"]
@@ -79,6 +110,12 @@ def test_release_binaries_workflow_handles_tags_and_checksums() -> None:
         assert target in binaries_wf
     assert "SHA256SUMS" in binaries_wf
     assert "sha256sum -c SHA256SUMS" in binaries_wf
+    assert "id-token: write" in binaries_wf
+    assert "attestations: write" in binaries_wf
+    assert "actions/attest-build-provenance@" in binaries_wf
+    assert binaries_wf.index(
+        "actions/attest-build-provenance@"
+    ) < binaries_wf.index("softprops/action-gh-release@")
     assert "prerelease: ${{ contains(github.ref_name, '-') }}" in binaries_wf
     assert "generate_release_notes: true" in binaries_wf
 
@@ -330,3 +367,119 @@ def test_own_repo_and_upstream_lineage_consistency() -> None:
 
     assert check_repository_lineage(repo_root=REPO_ROOT) == ()
     assert relocate_repo_main(["--check", "--root", str(REPO_ROOT)]) == 0
+
+
+def test_agents_md_and_skills_frontmatter_and_workflow_sync() -> None:
+    agents_md = (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    core_skills = (
+        "use-nanolayer-cli",
+        "develop-installers-and-resolvers",
+        "verify-and-release",
+        "maintain-targets-and-ci",
+    )
+    for skill_name in core_skills:
+        rel_skill = f".agents/skills/{skill_name}/SKILL.md"
+        assert rel_skill in agents_md
+        assert (REPO_ROOT / rel_skill).is_file()
+
+    skill_files = sorted((REPO_ROOT / ".agents" / "skills").glob("*/SKILL.md"))
+    assert len(skill_files) >= 4
+    frontmatter_re = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
+    combined_skills_text = ""
+    for skill_path in skill_files:
+        text = skill_path.read_text(encoding="utf-8")
+        combined_skills_text += "\n" + text
+        match = frontmatter_re.match(text)
+        assert match is not None, f"{skill_path} missing YAML frontmatter"
+        fm_lines = {
+            line.split(":", 1)[0].strip(): line.split(":", 1)[1].strip()
+            for line in match.group(1).splitlines()
+            if ":" in line
+        }
+        assert fm_lines.get("name") == skill_path.parent.name
+        assert fm_lines.get("description")
+
+    # Verify CLI subcommands in nanolayer/cli/install.py stay synced with skills & architecture docs.
+    install_tree = ast.parse(
+        (REPO_ROOT / "nanolayer" / "cli" / "install.py").read_text(encoding="utf-8")
+    )
+    subcommands: set[str] = set()
+    for node in ast.walk(install_tree):
+        if isinstance(node, ast.FunctionDef):
+            for dec in node.decorator_list:
+                if (
+                    isinstance(dec, ast.Call)
+                    and isinstance(dec.func, ast.Attribute)
+                    and dec.func.attr == "command"
+                    and dec.args
+                    and isinstance(dec.args[0], ast.Constant)
+                    and isinstance(dec.args[0].value, str)
+                ):
+                    subcommands.add(dec.args[0].value)
+
+    assert len(subcommands) == 10
+    cli_skill_text = (
+        REPO_ROOT / ".agents" / "skills" / "use-nanolayer-cli" / "SKILL.md"
+    ).read_text(encoding="utf-8")
+    arch_text = (REPO_ROOT / "docs" / "architecture.md").read_text(encoding="utf-8")
+    for subcmd in subcommands:
+        assert f"`{subcmd}`" in cli_skill_text, f"{subcmd} missing from use-nanolayer-cli"
+        assert f"`{subcmd}`" in arch_text, f"{subcmd} missing from docs/architecture.md"
+
+    # Verify all workflows are documented and SHA-pinned.
+    pinned_uses_re = re.compile(
+        r"^\s*-?\s*uses:\s*(?!\./)([^\s@]+)@([0-9a-f]{40})\s+#\s+\S+",
+    )
+    for wf_path in sorted((REPO_ROOT / ".github" / "workflows").glob("*.yaml")):
+        wf_name = wf_path.name
+        assert wf_name in combined_skills_text, f"{wf_name} missing from .agents/skills/"
+        assert wf_name in arch_text, f"{wf_name} missing from docs/architecture.md"
+        for line in wf_path.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if stripped.startswith("uses:") or stripped.startswith("- uses:"):
+                target = stripped.split("uses:", 1)[1].strip()
+                if target.startswith("./"):
+                    continue
+                assert pinned_uses_re.match(line) is not None, (
+                    f"Unpinned GitHub Action in {wf_name}: {line!r}"
+                )
+
+
+def test_maintaining_changelog_and_nl_workaround_ledger() -> None:
+    maintaining = (REPO_ROOT / "MAINTAINING.md").read_text(encoding="utf-8")
+    assert "```mermaid" in maintaining
+    for token in (
+        "ci-targets.json",
+        "scripts/check_eol.py",
+        "scripts/relocate_repo.py",
+        "PINACT_TOKEN",
+        "ENABLE_SCHEDULED_MAINTENANCE",
+        "run-tests.yaml",
+        "release-binaries.yaml",
+        "lifecycle-watch.yaml",
+        "pinact.yaml",
+    ):
+        assert token in maintaining, f"{token} missing from MAINTAINING.md"
+
+    changelog = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    cli_skill = (
+        REPO_ROOT / ".agents" / "skills" / "use-nanolayer-cli" / "SKILL.md"
+    ).read_text(encoding="utf-8")
+    for doc_name, doc_text in (
+        ("CHANGELOG.md", changelog),
+        ("use-nanolayer-cli/SKILL.md", cli_skill),
+    ):
+        assert "fixed_in_nanolayer" in doc_text, (
+            f"fixed_in_nanolayer missing from {doc_name}"
+        )
+        for workaround_id in (
+            "NL-ARCH-X86",
+            "NL-LIBC-MUSL",
+            "NL-COMPACT-ARCH",
+            "NL-BUILD-DEPS",
+        ):
+            assert workaround_id in doc_text, (
+                f"{workaround_id} missing from {doc_name}"
+            )
+        assert "--clean-ppas" in doc_text
+        assert "--preserve-apt-list" in doc_text

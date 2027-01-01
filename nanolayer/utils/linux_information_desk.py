@@ -1,7 +1,11 @@
+import logging
 import os
 import platform
+import shutil
 from enum import Enum
 from typing import Optional
+
+logger = logging.getLogger(__name__)
 
 
 class EnvFile:
@@ -33,6 +37,13 @@ class ProcFile:
 class LinuxInformationDesk:
     OS_RELEASE_PATH = "/etc/os-release"
     FALLBACK_OS_RELEASE_PATH: Optional[str] = "/usr/lib/os-release"
+    PACKAGE_MANAGER_FAMILIES: tuple[tuple[str, tuple[str, ...]], ...] = (
+        ("apt-get", ("apt-get",)),
+        ("apk", ("apk",)),
+        ("dnf", ("dnf", "dnf5", "microdnf", "tdnf", "yum")),
+        ("pacman", ("pacman",)),
+        ("zypper", ("zypper",)),
+    )
 
     class Bitness(Enum):
         B32BIT = "32bit"
@@ -178,6 +189,44 @@ class LinuxInformationDesk:
             return cls.LinuxReleaseID.manjaro
         if tokens & {"arch", "archlinux", "cachyos", "endeavouros", "artix"}:
             return cls.LinuxReleaseID.arch
+        return None
+
+    @classmethod
+    def is_release_or_path_fallback(
+        cls,
+        supported_ids: frozenset["LinuxInformationDesk.LinuxReleaseID"],
+        fallback_binaries: tuple[str, ...],
+    ) -> bool:
+        try:
+            release_id = cls.get_release_id(id_like=True)
+        except FileNotFoundError:
+            release_id = None
+
+        if release_id is not None:
+            return release_id in supported_ids
+
+        for binary in fallback_binaries:
+            if shutil.which(binary) is not None:
+                logger.warning(
+                    "Unrecognized Linux distribution in os-release; "
+                    "falling back to detected %r package manager in PATH",
+                    binary,
+                )
+                return True
+        return False
+
+    @classmethod
+    def detect_package_manager_family_from_path(cls) -> Optional[str]:
+        for family, binaries in cls.PACKAGE_MANAGER_FAMILIES:
+            for binary in binaries:
+                if shutil.which(binary) is not None:
+                    logger.warning(
+                        "Unrecognized Linux distribution in os-release; "
+                        "auto-dispatching to %r via detected %r in PATH",
+                        family,
+                        binary,
+                    )
+                    return family
         return None
 
     @staticmethod

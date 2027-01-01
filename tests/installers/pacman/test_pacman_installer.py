@@ -35,19 +35,28 @@ def test_is_arch_like(
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    ("packages", "test_command", "image", "expected_result", "docker_platform"),
+    ("packages", "extra_flags", "test_command", "image", "expected_result", "docker_platform"),
     [
-        (
-            "jq",
-            'jq --version && test -z "$(ls -A /var/cache/pacman/pkg 2>/dev/null)"',
+        pytest.param(
+            '"nanolayer-missing-xyz|jq"',
+            "--ephemeral patch",
+            (
+                "jq --version && "
+                "! pacman -Qi patch >/dev/null 2>&1 && "
+                'test -z "$(ls -A /var/cache/pacman/pkg 2>/dev/null)" && '
+                'PYTHONPATH="$NL_PYTHONPATH" python3 -m nanolayer install pacman --no-clean-cache --no-preserve-sync-db && '
+                'test -n "$(ls -A /var/lib/pacman/sync 2>/dev/null)"'
+            ),
             "archlinux:latest",
             0,
             "linux/amd64",
+            id="archlinux-amd64",
         ),
     ],
 )
 def test_pacman_install_integration(
     packages: str,
+    extra_flags: str,
     test_command: str,
     image: str,
     expected_result: int,
@@ -55,7 +64,12 @@ def test_pacman_install_integration(
 ) -> None:
     pythonpath = get_container_pythonpath(image=image, docker_platform=docker_platform)
     full_test_command = (
-        f"PYTHONPATH={pythonpath} python3 -m nanolayer install pacman {packages} && "
+        f"export NL_PYTHONPATH={pythonpath} && "
+        f"! pacman -Qi patch >/dev/null 2>&1 && "
+        f'BEFORE_SYNC="$(ls -A /var/lib/pacman/sync 2>/dev/null || true)" && '
+        f'PYTHONPATH="$NL_PYTHONPATH" python3 -m nanolayer install pacman {packages} {extra_flags} && '
+        f'AFTER_SYNC="$(ls -A /var/lib/pacman/sync 2>/dev/null || true)" && '
+        f'[ "$BEFORE_SYNC" = "$AFTER_SYNC" ] && '
         f"{test_command}"
     )
 

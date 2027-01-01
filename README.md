@@ -65,6 +65,9 @@ nanolayer install gh-release bitwarden/clients bw \
   --asset-regex '^bw-oss-' \
   --version latest \
   --force
+
+# Rootlessly probe tag and winning asset resolution without downloading or installing
+nanolayer install gh-release cli/cli gh --dry-run --json
 ```
 
 Key options:
@@ -76,6 +79,8 @@ Key options:
 - `--lib-location TEXT`: Target library directory for multi-file archives (default: `/usr/local/lib`).
 - `--lib-name TEXT`: Subdirectory name under `--lib-location` (defaults to the first binary name).
 - `--force`: Overwrite existing target binaries/libraries.
+- `--dry-run`: Resolve the tag and winning asset without requiring root privileges, downloading payloads, or writing to `--bin-location`.
+- `--json`: Output `--dry-run` resolution metadata (`repo`, `binary_names`, `tag`, `asset_name`, `browser_download_url`, `size`, `digest`) as JSON (requires `--dry-run`).
 - `--no-filter-assets-by-architecture` / `--no-filter-assets-by-platform` / `--no-filter-assets-by-misc` / `--no-filter-assets-by-bitness`: Disable specific built-in asset filters.
 
 `latest` looks only in the requested tag family. By default it selects the latest
@@ -99,7 +104,8 @@ is not treated as ARM64. Bare `x86` is treated as 32-bit `i386` when an explicit
 64-bit `x86_64`/`amd64`/`x64` asset exists in the release (or when marked 32-bit),
 and as `x86_64` only when no explicit 64-bit x86 sibling asset is published.
 Explicit GNU/glibc names (including `manylinux`) are rejected on known musl
-targets, including Alpine. On glibc, a musl label alone does not prove a dynamic
+targets (detected via `ID=alpine`, `/etc/alpine-release`, or `/lib/ld-musl-*.so*`
+for musl distros such as Void musl and Chimera). On glibc, a musl label alone does not prove a dynamic
 musl dependency, so such builds remain eligible but rank behind matching glibc or
 ABI-neutral names. Unmarked Linux payloads and portable scripts remain eligible
 when no marker rules them out; absence of a marker is not proof of compatibility
@@ -117,12 +123,31 @@ archive; nanolayer checks the archive for those members. If filenames indicate
 separate components, install them in separate commands, or use `--asset-regex`
 to point to a verified shared archive if one exists.
 
-### 2. Debian / Ubuntu Packages (`apt-get`, `apt`, `aptitude`)
+### 2. Cross-Distro Packages (`pkg`), `|` Fallbacks & `--ephemeral` Build Helpers
+
+`nanolayer install pkg` auto-detects the container's Linux distribution via `/etc/os-release` (falling back with a warning to probing `PATH` on unrecognized derivatives) and dispatches to `apt-get`, `apk`, `dnf`, `pacman`, or `zypper`:
+
+```shell
+# Auto-dispatch across Debian/Ubuntu, Alpine/Wolfi, RHEL/Fedora, Arch, or SUSE
+nanolayer install pkg ca-certificates,curl
+
+# Resolve the first available candidate across distro/release package renames
+nanolayer install pkg 'gpg|gnupg2,netcat-openbsd|netcat'
+
+# Install temporary build helpers and purge newly added ones in the same RUN layer
+nanolayer install pkg python3 --ephemeral gcc,make,python3-dev
+```
+
+All distro subcommands (`pkg`, `apt-get`, `apt`, `aptitude`, `apk`, `dnf`, `pacman`, `zypper`) support:
+- **`pkgA|pkgB` fallback candidates**: Probes alternatives in order and installs the first available package (failing clearly only if none exist).
+- **`--ephemeral TEXT`**: Comma-separated temporary build helpers; pre-installed packages are left untouched, while newly installed helpers are purged before layer completion.
+
+### 3. Debian / Ubuntu Packages (`apt-get`, `apt`, `aptitude`)
 
 Installs packages with `--no-install-recommends` (for `apt-get` and `apt`), cleans archives, removes temporary PPAs and PPA helper packages, and restores `/var/lib/apt/lists` to its pre-run state by default:
 
 ```shell
-nanolayer install apt-get jq,curl
+nanolayer install apt-get 'jq,netcat-openbsd|netcat-traditional'
 nanolayer install apt git --ppas ppa:git-core/ppa
 nanolayer install aptitude git --ppas ppa:git-core/ppa --force-ppas-on-non-ubuntu
 ```
@@ -133,8 +158,9 @@ Key options:
 - `--clean-ppas / --no-clean-ppas`: Remove added PPAs after installation completes (default: `--clean-ppas`; temporary PPA helper packages are always purged).
 - `--clean-cache / --no-clean-cache`: Clean downloaded package archives during session cleanup (default: `--clean-cache`).
 - `--preserve-apt-list / --no-preserve-apt-list`: Snapshot and restore `/var/lib/apt/lists` to its pre-run state (default: `--preserve-apt-list`).
+- `--ephemeral TEXT`: Comma-separated temporary packages to purge during cleanup.
 
-### 3. Alpine / Wolfi Packages (`apk`)
+### 4. Alpine / Wolfi Packages (`apk`)
 
 Installs packages cleanly with `apk add --no-cache` on Alpine Linux and Wolfi / Chainguard while preserving and restoring `/var/cache/apk` (or removing `/var/cache/apk` if newly created during installation):
 
@@ -144,10 +170,11 @@ nanolayer install apk bash,jq,ca-certificates
 
 Key options:
 - `--preserve-apk-cache / --no-preserve-apk-cache`: Snapshot and restore `/var/cache/apk` to its pre-run state (default: `--preserve-apk-cache`).
+- `--ephemeral TEXT`: Comma-separated temporary packages to purge during cleanup.
 
-### 4. RHEL / Fedora / RPM Packages (`dnf`)
+### 5. RHEL / Fedora / RPM Packages (`dnf`)
 
-Installs packages cleanly on RHEL/Fedora-like Linux distributions (RHEL, Fedora, CentOS, Rocky Linux, AlmaLinux, Oracle Linux, Amazon Linux, Azure Linux / Mariner, Photon OS, Universal Blue, etc.). Automatically selects the available package manager (`dnf`, `dnf5`, `microdnf`, `tdnf`, or `yum`), disables weak dependencies (`--setopt=install_weak_deps=0` on `dnf`, `dnf5`, and `microdnf`), and cleans caches via `<pkg_manager> clean all`:
+Installs packages cleanly on RHEL/Fedora-like Linux distributions (RHEL, Fedora, CentOS, Rocky Linux, AlmaLinux, Oracle Linux, Amazon Linux, Azure Linux / Mariner, Photon OS, Universal Blue, etc.). Automatically selects the available package manager (`dnf`, `dnf5`, `microdnf`, `tdnf`, or `yum`), disables weak dependencies (`--setopt=install_weak_deps=0`) and passes native retry flags (`--setopt=retries=<N>`) on `dnf`, `dnf5`, and `microdnf`, and cleans caches via `<pkg_manager> clean all`:
 
 ```shell
 nanolayer install dnf jq,curl
@@ -155,8 +182,9 @@ nanolayer install dnf jq,curl
 
 Key options:
 - `--clean-cache / --no-clean-cache`: Clean package manager caches after installation (default: `--clean-cache`).
+- `--ephemeral TEXT`: Comma-separated temporary packages to purge during cleanup.
 
-### 5. Arch Linux / Manjaro Packages (`pacman`)
+### 6. Arch Linux / Manjaro Packages (`pacman`)
 
 Installs packages cleanly on Arch Linux and Manjaro with `pacman -Sy --noconfirm --needed`, cleans downloaded package archives in `/var/cache/pacman/pkg`, and restores `/var/lib/pacman/sync` to its pre-run state:
 
@@ -167,8 +195,9 @@ nanolayer install pacman jq,curl
 Key options:
 - `--clean-cache / --no-clean-cache`: Remove cached package archives from `/var/cache/pacman/pkg` (default: `--clean-cache`).
 - `--preserve-sync-db / --no-preserve-sync-db`: Snapshot and restore `/var/lib/pacman/sync` to its pre-run state (default: `--preserve-sync-db`).
+- `--ephemeral TEXT`: Comma-separated temporary packages to purge during cleanup.
 
-### 6. SUSE / openSUSE Packages (`zypper`)
+### 7. SUSE / openSUSE Packages (`zypper`)
 
 Installs packages cleanly on openSUSE, SLES, and SUSE BCI distributions with `zypper --non-interactive install --no-recommends` and cleans caches via `zypper --non-interactive clean --all`:
 
@@ -178,8 +207,9 @@ nanolayer install zypper jq,curl
 
 Key options:
 - `--clean-cache / --no-clean-cache`: Clean Zypper repositories and package caches after installation (default: `--clean-cache`).
+- `--ephemeral TEXT`: Comma-separated temporary packages to purge during cleanup.
 
-### 7. Dev Container Features (`devcontainer-feature`)
+### 8. Dev Container Features (`devcontainer-feature`)
 
 Downloads, configures, and runs any OCI-published [Dev Container Feature](https://containers.dev/features) directly inside a Dockerfile or container:
 
@@ -216,7 +246,7 @@ nanolayer --release-version  # Corresponding GitHub release tag (e.g. v0.6.0)
 | `NANOLAYER_FORCE_CLI_INSTALLATION` | Force nested feature scripts to download a fresh `nanolayer` binary even if one is already present. |
 | `NANOLAYER_HTTP_TIMEOUT` | Override socket timeout in seconds for GitHub API, release asset, and OCI registry HTTP requests (default: `30`). |
 | `NANOLAYER_HTTP_RETRIES` | Override maximum retry count for transient HTTP `429`/`5xx` and network errors (default: `3`). |
-| `NANOLAYER_NETWORK_RETRIES` | Override transient mirror/DNS retry count for distro package manager commands and APT `Acquire::Retries` (default: `2`, APT `3`). |
+| `NANOLAYER_NETWORK_RETRIES` | Override transient mirror/DNS retry count for distro package manager commands, APT `Acquire::Retries`, and DNF/microdnf `--setopt=retries=<N>` (default: `2`, APT/DNF `3`). |
 | `NANOLAYER_REPO` | Override the GitHub `owner/repo` queried by `nanolayer --release-version` (default: `mamanakis/nanolayer`). |
 
 ## AI Agent Context & Skills
@@ -231,7 +261,7 @@ This repository includes structured context and task-specific playbooks for AI c
 
 ## Development & Testing
 
-For an in-depth overview of the package structure, installer internals, test harness, and CI/CD workflows, see [docs/architecture.md](docs/architecture.md) and [docs/next-steps.md](docs/next-steps.md).
+For an in-depth overview of the package structure, installer internals, test harness, lifecycle policy, and CI/CD automation, see [docs/architecture.md](docs/architecture.md), [MAINTAINING.md](MAINTAINING.md), [SUPPORT.md](SUPPORT.md), [CHANGELOG.md](CHANGELOG.md), and [docs/next-steps.md](docs/next-steps.md).
 
 Use the provided `.devcontainer` or a Python 3.12+ environment. Static checks, offline unit tests, and wheel packaging checks need neither Docker nor network access after dependency installation. Container integration and binary smoke tests require Linux + Docker + Buildx and `@devcontainers/cli`.
 

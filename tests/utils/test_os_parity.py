@@ -1,13 +1,18 @@
+import logging
 import lzma
 from pathlib import Path
 
 import pytest
 
+import nanolayer.utils.linux_information_desk as lid_mod
+from nanolayer.installers.apk.apk_installer import ApkInstaller
 from nanolayer.installers.apt.apt_installer import AptInstaller
+from nanolayer.installers.dnf.dnf_installer import DnfInstaller
 from nanolayer.installers.gh_release.utils.compressed_file import (
     XZFile,
     get_compressed_file,
 )
+from nanolayer.installers.pkg.pkg_installer import PkgInstaller
 from nanolayer.utils.linux_information_desk import LinuxInformationDesk
 
 
@@ -95,3 +100,38 @@ def test_linux_information_desk_falls_back_to_usr_lib_os_release(
         LinuxInformationDesk.get_release_id()
         == LinuxInformationDesk.LinuxReleaseID.debian
     )
+
+
+def test_unknown_derivative_os_release_falls_back_to_path_with_warning(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    os_release_file = tmp_path / "os-release"
+    os_release_file.write_text('ID="customderiv"\n', encoding="utf-8")
+    monkeypatch.setattr(LinuxInformationDesk, "OS_RELEASE_PATH", str(os_release_file))
+
+    monkeypatch.setattr(
+        lid_mod.shutil,
+        "which",
+        lambda cmd: "/usr/bin/apt-get" if cmd == "apt-get" else None,
+    )
+    with caplog.at_level(logging.WARNING):
+        assert AptInstaller.is_debian_like() is True
+        assert PkgInstaller.resolve_backend() == "apt-get"
+    assert "Unrecognized Linux distribution in os-release" in caplog.text
+    assert ApkInstaller.is_apk_based() is False
+    assert DnfInstaller.is_rhel_or_fedora_like() is False
+
+    monkeypatch.setattr(
+        lid_mod.shutil,
+        "which",
+        lambda cmd: "/usr/bin/microdnf" if cmd == "microdnf" else None,
+    )
+    assert DnfInstaller.is_rhel_or_fedora_like() is True
+    assert PkgInstaller.resolve_backend() == "dnf"
+
+    # Known incompatible distros must NEVER fall back via PATH.
+    os_release_file.write_text('ID="debian"\n', encoding="utf-8")
+    monkeypatch.setattr(lid_mod.shutil, "which", lambda cmd: f"/usr/bin/{cmd}")
+    assert ApkInstaller.is_apk_based() is False

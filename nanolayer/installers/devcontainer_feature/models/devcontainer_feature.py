@@ -88,13 +88,22 @@ class Mount(BaseModel):
 
 
 class Feature(BaseModel):
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
 
     @model_validator(mode="before")
     @classmethod
     def __warn_extra_field__(cls, data: Any) -> Any:
         if isinstance(data, dict):
-            extra_fields = set(data.keys()) - set(cls.model_fields.keys())
+            known_fields = set(cls.model_fields.keys()) | {
+                field.alias
+                for field in cls.model_fields.values()
+                if field.alias is not None
+            }
+            extra_fields = {
+                key
+                for key in data.keys()
+                if key not in known_fields and not str(key).startswith("x-")
+            }
             if extra_fields:
                 logger.warning(f"extra undocumented fields were found: {extra_fields}")
         return data
@@ -127,6 +136,23 @@ class Feature(BaseModel):
     installsAfter: Optional[List[str]] = Field(
         None,
         description="Array of ID's of Features that should execute before this one. Allows control for feature authors on soft dependencies between different Features.",
+    )
+    dependsOn: Optional[Dict[str, Any]] = Field(
+        None,
+        description="Hard dependencies on other Features that must be satisfied prior to installing this Feature.",
+    )
+    deprecatedIds: Optional[List[str]] = Field(
+        None,
+        description="Array of former Feature IDs used to rename/redirect deprecated Features.",
+    )
+    legacyIds: Optional[List[str]] = Field(
+        None,
+        description="Legacy Feature IDs mapped to this Feature for backwards compatibility.",
+    )
+    x_thin: Optional[Any] = Field(
+        None,
+        alias="x-thin",
+        description="Downstream thin-feature redirect metadata.",
     )
     capAdd: Optional[List[str]] = Field(
         None,

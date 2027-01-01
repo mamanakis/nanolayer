@@ -189,3 +189,57 @@ def test_fetch_product_cycles_retries_transient_errors(
     cycles = check_eol.fetch_product_cycles("python", backoff_seconds=0.01)
     assert calls == 3
     assert cycles == [{"cycle": "3.14", "eol": "2030-10-31"}]
+
+
+def test_check_eol_fail_on_eol_enforces_strict_non_eol_policy(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    check_eol = _load_check_eol_module()
+
+    manifest_path = tmp_path / "ci-targets.json"
+    manifest = {
+        "policy": {"warn_days_before_eol": 90},
+        "python": {"product": "python", "cycles": ["3.14"]},
+        "containers": {
+            "debian": {
+                "product": "debian",
+                "cycle": "11",
+                "codename": "bullseye",
+                "lts_only": False,
+                "image": "debian:bullseye-slim",
+                "image_template": "debian:{codename_lower}-slim",
+                "sync_files": [],
+            }
+        },
+    }
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    fake_api: dict[str, list[dict[str, Any]]] = {
+        "python": [{"cycle": "3.14", "eol": "2030-10-31"}],
+        "debian": [
+            {"cycle": "12", "codename": "Bookworm", "eol": "2030-06-10"},
+            {"cycle": "11", "codename": "Bullseye", "eol": True},
+        ],
+    }
+    monkeypatch.setattr(
+        check_eol, "fetch_product_cycles", lambda product: fake_api[product]
+    )
+
+    # Dry-run without --fail-on-eol reports status but exits 0.
+    assert check_eol.main(["--manifest", str(manifest_path)]) == 0
+    # Strict --fail-on-eol exits 1 when an un-upgraded EOL target remains.
+    assert (
+        check_eol.main(["--manifest", str(manifest_path), "--fail-on-eol"]) == 1
+    )
+    # Applying the upgrade resolves the EOL container target and exits 0.
+    assert (
+        check_eol.main(
+            [
+                "--manifest",
+                str(manifest_path),
+                "--apply-upgrades",
+                "--fail-on-eol",
+            ]
+        )
+        == 0
+    )

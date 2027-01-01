@@ -30,9 +30,10 @@ def test_dnf_installer_falls_back_to_microdnf(
 
     monkeypatch.setattr(Invoker, "invoke", staticmethod(_fake_invoke))
 
+    monkeypatch.delenv("NANOLAYER_NETWORK_RETRIES", raising=False)
     DnfInstaller.install(["jq", "curl"])
     assert invoked == [
-        "microdnf install -y --setopt=install_weak_deps=0 jq curl",
+        "microdnf install -y --setopt=install_weak_deps=0 --setopt=retries=3 jq curl",
         "microdnf clean all",
     ]
 
@@ -97,8 +98,11 @@ def test_dnf_installer_skips_clean_when_clean_cache_false(
 
     monkeypatch.setattr(Invoker, "invoke", staticmethod(_fake_invoke))
 
+    monkeypatch.setenv("NANOLAYER_NETWORK_RETRIES", "5")
     DnfInstaller.install(["jq"], clean_cache=False)
-    assert invoked == ["dnf install -y --setopt=install_weak_deps=0 jq"]
+    assert invoked == [
+        "dnf install -y --setopt=install_weak_deps=0 --setopt=retries=5 jq"
+    ]
 
 
 def test_dnf_installer_supports_tdnf_and_yum_without_weak_deps_flag(
@@ -129,11 +133,20 @@ def test_dnf_installer_supports_tdnf_and_yum_without_weak_deps_flag(
     assert invoked == ["tdnf install -y jq", "tdnf clean all"]
 
     invoked.clear()
+    monkeypatch.delenv("NANOLAYER_NETWORK_RETRIES", raising=False)
     monkeypatch.setattr(
         dnf_mod.shutil,
         "which",
         lambda cmd: "/usr/bin/dnf5" if cmd == "dnf5" else None,
     )
+    DnfInstaller.install(["jq"])
+    assert invoked == [
+        "dnf5 install -y --setopt=install_weak_deps=0 --setopt=retries=3 jq",
+        "dnf5 clean all",
+    ]
+
+    invoked.clear()
+    monkeypatch.setenv("NANOLAYER_NETWORK_RETRIES", "0")
     DnfInstaller.install(["jq"])
     assert invoked == [
         "dnf5 install -y --setopt=install_weak_deps=0 jq",

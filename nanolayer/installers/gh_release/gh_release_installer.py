@@ -9,6 +9,7 @@ import tempfile
 import urllib.parse
 import urllib.request
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +37,27 @@ class GHReleaseInstaller:
 
     class GHReleaseInstallerError(Exception):
         pass
+
+    @dataclass(frozen=True)
+    class ResolutionResult:
+        repo: str
+        binary_names: tuple[str, ...]
+        tag: str
+        asset_name: str
+        browser_download_url: str
+        size: int
+        digest: str | None = None
+
+        def to_dict(self) -> dict[str, Any]:
+            return {
+                "repo": self.repo,
+                "binary_names": list(self.binary_names),
+                "tag": self.tag,
+                "asset_name": self.asset_name,
+                "browser_download_url": self.browser_download_url,
+                "size": self.size,
+                "digest": self.digest,
+            }
 
     @classmethod
     def _open_asset_stream(
@@ -153,49 +175,19 @@ class GHReleaseInstaller:
                     os.chmod(os.path.join(root, d), octal_permissions)
 
     @classmethod
-    def install(
+    def _resolve_release_and_asset(
         cls,
         repo: str,
         binary_names: list[str],
-        lib_name: str | None = None,
-        bin_location: str | Path | None = None,
-        lib_location: str | Path | None = None,
         asset_regex: str | None = None,
         version: str = "latest",
-        force: bool = False,
         release_tag_regex: str | None = None,
         filter_assets_by_architecture: bool = True,
         filter_assets_by_platform: bool = True,
         filter_assets_by_misc: bool = True,
         filter_assets_by_bitness: bool = True,
         prerelease: bool = False,
-    ) -> None:
-        if lib_name is None or lib_name == "":
-            lib_name = binary_names[0]
-
-        if "linux" not in platform.system().lower():
-            raise ValueError(
-                f"Currently only the Linux platform is supported (got {platform.system().lower()})"
-            )
-
-        # will raise an exception if bin_location is given and is not a directory
-        resolved_bin_location = cls._resolve_and_validate_dir(
-            bin_location, cls.DEFAULT_BIN_LOCATION
-        )
-        resolved_lib_location = cls._resolve_and_validate_dir(
-            lib_location, cls.DEFAULT_LIB_LOCATION
-        )
-
-        final_binary_locations: list[Path] = []
-        for binary_name in binary_names:
-            final_binary_location = resolved_bin_location.joinpath(binary_name)
-            if final_binary_location.exists() and not force:
-                raise cls.GHReleaseInstallerError(
-                    f"target {final_binary_location} already exists"
-                )
-            final_binary_locations.append(final_binary_location)
-
-        # Will raise an exception if release for the requested version does not exist
+    ) -> tuple[str, AssetResolver.ReleaseAsset]:
         release_version = ReleaseResolver.resolve(
             asked_version=version,
             repo=repo,
@@ -204,7 +196,6 @@ class GHReleaseInstaller:
         )
 
         try:
-            # will raise an exception if more or less than a single asset can meet the requirements
             resolved_asset = AssetResolver.resolve(
                 repo=repo,
                 release_version=release_version,
@@ -235,6 +226,116 @@ class GHReleaseInstaller:
                 filter_assets_by_misc=filter_assets_by_misc,
                 stable_only=False,
             )
+
+        return release_version, resolved_asset
+
+    @classmethod
+    def resolve(
+        cls,
+        repo: str,
+        binary_names: list[str],
+        asset_regex: str | None = None,
+        version: str = "latest",
+        release_tag_regex: str | None = None,
+        filter_assets_by_architecture: bool = True,
+        filter_assets_by_platform: bool = True,
+        filter_assets_by_misc: bool = True,
+        filter_assets_by_bitness: bool = True,
+        prerelease: bool = False,
+    ) -> "GHReleaseInstaller.ResolutionResult":
+        release_version, resolved_asset = cls._resolve_release_and_asset(
+            repo=repo,
+            binary_names=binary_names,
+            asset_regex=asset_regex,
+            version=version,
+            release_tag_regex=release_tag_regex,
+            filter_assets_by_architecture=filter_assets_by_architecture,
+            filter_assets_by_platform=filter_assets_by_platform,
+            filter_assets_by_misc=filter_assets_by_misc,
+            filter_assets_by_bitness=filter_assets_by_bitness,
+            prerelease=prerelease,
+        )
+        return cls.ResolutionResult(
+            repo=repo,
+            binary_names=tuple(binary_names),
+            tag=release_version,
+            asset_name=resolved_asset.name,
+            browser_download_url=resolved_asset.browser_download_url,
+            size=getattr(resolved_asset, "size", 0),
+            digest=getattr(resolved_asset, "digest", None),
+        )
+
+    @classmethod
+    def install(
+        cls,
+        repo: str,
+        binary_names: list[str],
+        lib_name: str | None = None,
+        bin_location: str | Path | None = None,
+        lib_location: str | Path | None = None,
+        asset_regex: str | None = None,
+        version: str = "latest",
+        force: bool = False,
+        release_tag_regex: str | None = None,
+        filter_assets_by_architecture: bool = True,
+        filter_assets_by_platform: bool = True,
+        filter_assets_by_misc: bool = True,
+        filter_assets_by_bitness: bool = True,
+        prerelease: bool = False,
+        dry_run: bool = False,
+    ) -> None:
+        if dry_run:
+            cls.resolve(
+                repo=repo,
+                binary_names=binary_names,
+                asset_regex=asset_regex,
+                version=version,
+                release_tag_regex=release_tag_regex,
+                filter_assets_by_architecture=filter_assets_by_architecture,
+                filter_assets_by_platform=filter_assets_by_platform,
+                filter_assets_by_misc=filter_assets_by_misc,
+                filter_assets_by_bitness=filter_assets_by_bitness,
+                prerelease=prerelease,
+            )
+            return
+
+        if lib_name is None or lib_name == "":
+            lib_name = binary_names[0]
+
+        if "linux" not in platform.system().lower():
+            raise ValueError(
+                f"Currently only the Linux platform is supported (got {platform.system().lower()})"
+            )
+
+        # will raise an exception if bin_location is given and is not a directory
+        resolved_bin_location = cls._resolve_and_validate_dir(
+            bin_location, cls.DEFAULT_BIN_LOCATION
+        )
+        resolved_lib_location = cls._resolve_and_validate_dir(
+            lib_location, cls.DEFAULT_LIB_LOCATION
+        )
+
+        final_binary_locations: list[Path] = []
+        for binary_name in binary_names:
+            final_binary_location = resolved_bin_location.joinpath(binary_name)
+            if final_binary_location.exists() and not force:
+                raise cls.GHReleaseInstallerError(
+                    f"target {final_binary_location} already exists"
+                )
+            final_binary_locations.append(final_binary_location)
+
+        _release_version, resolved_asset = cls._resolve_release_and_asset(
+            repo=repo,
+            binary_names=binary_names,
+            asset_regex=asset_regex,
+            version=version,
+            release_tag_regex=release_tag_regex,
+            filter_assets_by_architecture=filter_assets_by_architecture,
+            filter_assets_by_platform=filter_assets_by_platform,
+            filter_assets_by_misc=filter_assets_by_misc,
+            filter_assets_by_bitness=filter_assets_by_bitness,
+            prerelease=prerelease,
+        )
 
         logger.info("resolved asset: %s", resolved_asset.name)
 

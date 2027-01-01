@@ -131,6 +131,11 @@ def test_binary_in_bare_container(nanolayer_binary: Path) -> None:
                 "nanolayer --version && "
                 f"{pkg_install_cmd} && "
                 "jq --version && "
+                "if command -v patch >/dev/null 2>&1; then HAD_PATCH=1; else HAD_PATCH=0; fi && "
+                'nanolayer install pkg "nanolayer-missing-xyz|jq" --ephemeral patch && '
+                '( [ "$HAD_PATCH" = "1" ] || ! command -v patch >/dev/null 2>&1 ) && '
+                f"nanolayer install gh-release upx/upx upx --version {UPX_SMOKE_VERSION} --dry-run --json "
+                '| grep -q \'"asset_name"\' && '
                 f"nanolayer install gh-release upx/upx upx --version {UPX_SMOKE_VERSION} && "
                 "upx --version && "
                 "nanolayer install devcontainer-feature "

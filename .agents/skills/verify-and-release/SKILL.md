@@ -83,7 +83,7 @@ Key build details in `scripts/build_binary.sh` (guarded by `tests/test_release_r
 3. `.github/workflows/release-binaries.yaml` automatically:
    - Builds all 4 native targets (`x86_64-unknown-linux-gnu`, `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-gnu`, `aarch64-unknown-linux-musl`) and aborts if `--version` contains `.dev` or `+`.
    - Runs bare-container smoke tests on all 4 archives (`ubuntu:24.04`, `debian:bookworm-slim`, `alpine:3.21` x2).
-   - Generates and verifies `SHA256SUMS` and publishes the 4 `.tgz` archives + `SHA256SUMS` via `softprops/action-gh-release`.
+   - Generates and verifies `SHA256SUMS`, signs build provenance attestations (`actions/attest-build-provenance`) over `dist/*.tgz` and `dist/SHA256SUMS`, and publishes the 4 `.tgz` archives + `SHA256SUMS` via `softprops/action-gh-release`.
 4. If rehearsing with a temporary RC tag (e.g., `v0.0.0-rc1`), clean it up afterward with:
    ```bash
    gh release delete v0.0.0-rc1 --yes --cleanup-tag && git tag -d v0.0.0-rc1
