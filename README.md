@@ -264,6 +264,9 @@ python3 scripts/check_eol.py
 To rehost this repository under your own GitHub namespace while preserving the `nanolayer` binary name (for Dockerfile and Dev Container Feature compatibility) and recording upstream provenance, run `scripts/relocate_repo.py`:
 
 ```shell
+# Verify active repository URLs, skills, and lineage metadata have not drifted
+python3 scripts/relocate_repo.py --check
+
 # Preview all repository and lineage updates without modifying files
 python3 scripts/relocate_repo.py --dry-run newguy/nlayer
 

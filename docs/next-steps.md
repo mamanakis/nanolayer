@@ -10,7 +10,7 @@ The checklist below tracks the remaining work required to ship **`v1.0.0`** and 
 
 - [x] **Centralize `OWN_REPO` + `UPSTREAM_LINEAGE` and fork preprocessor**:
   - `nanolayer/utils/version.py` (`NANOLAYER_REPO` + `OWN_REPO`) and `scripts/relocate_repo.py` (`--status`, `--dry-run`) relocate metadata, docs, and skills cleanly while preserving the `nanolayer` binary name.
-- [ ] **Add `scripts/relocate_repo.py --check` CI drift flag**:
+- [x] **Add `scripts/relocate_repo.py --check` CI drift flag**:
   - Add a zero-mutation `--check` mode (mirroring downstream `--check` gates) that exits non-zero if any active URL, skill, or issue template drifts from `OWN_REPO` / `UPSTREAM_LINEAGE`, and wire it into `tests/test_release_readiness.py`.
 
 ## 1. Phase 1: Drift-Proof Installer Ergonomics & Downstream Wave 0 Enablers

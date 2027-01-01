@@ -13,13 +13,19 @@ import argparse
 import ast
 import re
 import sys
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
 DEFAULT_REPO_ROOT = Path(__file__).resolve().parent.parent
 VERSION_REL_PATH = Path("nanolayer/utils/version.py")
+SETTINGS_REL_PATH = Path("nanolayer/utils/settings.py")
 PYPROJECT_REL_PATH = Path("pyproject.toml")
 README_REL_PATH = Path("README.md")
+AGENTS_REL_PATH = Path("AGENTS.md")
+ISSUE_CONFIG_REL_PATH = Path(".github/ISSUE_TEMPLATE/config.yml")
+CLI_SKILL_REL_PATH = Path(".agents/skills/use-nanolayer-cli/SKILL.md")
+ARCHITECTURE_DOC_REL_PATH = Path("docs/architecture.md")
 
 LINEAGE_START_MARKER = "<!-- nanolayer:lineage:start -->"
 LINEAGE_END_MARKER = "<!-- nanolayer:lineage:end -->"
@@ -27,6 +33,20 @@ LINEAGE_END_MARKER = "<!-- nanolayer:lineage:end -->"
 REPO_SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 SCAN_DIRS = ("nanolayer", "docs", "scripts", ".github", ".devcontainer", ".agents")
 SCAN_SUFFIXES = {".py", ".md", ".sh", ".yaml", ".yml", ".json", ".toml"}
+
+_GITHUB_RELEASES_URL_RE = re.compile(
+    r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/releases\b"
+)
+_GITHUB_ADVISORIES_URL_RE = re.compile(
+    r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/security/advisories\b"
+)
+_NANOLAYER_GITHUB_URL_RE = re.compile(
+    r"https://github\.com/([A-Za-z0-9_.-]+/nanolayer)(?![A-Za-z0-9_.-])"
+)
+_NANOLAYER_DOWNLOAD_URL_RE = re.compile(
+    r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/releases/"
+    r"(?:latest/download|download/[^\s\"')`]+)/nanolayer\b"
+)
 
 _OWN_REPO_ASSIGN_RE = re.compile(r'^OWN_REPO\s*=\s*".*"$', re.MULTILINE)
 _LINEAGE_ASSIGN_RE = re.compile(
@@ -260,23 +280,12 @@ def relocate_repository(
         readme_path.resolve(),
         (root / "scripts" / "relocate_repo.py").resolve(),
     }
-    for dir_name in SCAN_DIRS:
-        scan_dir = root / dir_name
-        if not scan_dir.is_dir():
-            continue
-        for candidate in sorted(scan_dir.rglob("*")):
-            if (
-                not candidate.is_file()
-                or "__pycache__" in candidate.parts
-                or candidate.suffix.lower() not in SCAN_SUFFIXES
-                or candidate.resolve() in excluded
-            ):
-                continue
-            old_text = candidate.read_text(encoding="utf-8")
-            if current_repo in old_text:
-                planned_updates[candidate] = old_text.replace(
-                    current_repo, validated_target
-                )
+    for candidate in _iter_scanned_files(root, excluded):
+        old_text = candidate.read_text(encoding="utf-8")
+        if current_repo in old_text:
+            planned_updates[candidate] = old_text.replace(
+                current_repo, validated_target
+            )
 
     changed_rel_paths = tuple(
         path.relative_to(root) for path in sorted(planned_updates)
@@ -294,6 +303,209 @@ def relocate_repository(
         changed_files=changed_rel_paths,
         dry_run=dry_run,
     )
+
+
+def _iter_scanned_files(root: Path, excluded: set[Path]) -> list[Path]:
+    discovered: list[Path] = []
+    agents_path = root / AGENTS_REL_PATH
+    if agents_path.is_file() and agents_path.resolve() not in excluded:
+        discovered.append(agents_path)
+    for dir_name in SCAN_DIRS:
+        scan_dir = root / dir_name
+        if not scan_dir.is_dir():
+            continue
+        for candidate in sorted(scan_dir.rglob("*")):
+            if (
+                not candidate.is_file()
+                or "__pycache__" in candidate.parts
+                or candidate.suffix.lower() not in SCAN_SUFFIXES
+                or candidate.resolve() in excluded
+            ):
+                continue
+            discovered.append(candidate)
+    return discovered
+
+
+def _read_default_repo(settings_path: Path) -> str | None:
+    source = settings_path.read_text(encoding="utf-8")
+    tree = ast.parse(source, filename=str(settings_path))
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            if isinstance(node.targets[0], ast.Name) and node.targets[0].id == "DEFAULT_REPO":
+                val = ast.literal_eval(node.value)
+                return val if isinstance(val, str) else None
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            if node.target.id == "DEFAULT_REPO" and node.value is not None:
+                val = ast.literal_eval(node.value)
+                return val if isinstance(val, str) else None
+    return None
+
+
+def check_repository_lineage(*, repo_root: Path = DEFAULT_REPO_ROOT) -> tuple[str, ...]:
+    root = repo_root.resolve()
+    version_path = root / VERSION_REL_PATH
+    if not version_path.is_file():
+        return (f"Missing {VERSION_REL_PATH.as_posix()}",)
+
+    errors: list[str] = []
+    try:
+        own_repo, lineage = read_version_lineage(version_path)
+        validate_repo_slug(own_repo)
+    except (SyntaxError, ValueError) as exc:
+        return (f"{VERSION_REL_PATH.as_posix()}: {exc}",)
+
+    for slug in lineage:
+        try:
+            validate_repo_slug(slug)
+        except ValueError as exc:
+            errors.append(f"{VERSION_REL_PATH.as_posix()}: {exc}")
+
+    if own_repo in lineage:
+        errors.append(
+            f"{VERSION_REL_PATH.as_posix()}: OWN_REPO ({own_repo}) must not appear in UPSTREAM_LINEAGE"
+        )
+    if len(set(lineage)) != len(lineage):
+        errors.append(
+            f"{VERSION_REL_PATH.as_posix()}: UPSTREAM_LINEAGE contains duplicate entries"
+        )
+
+    settings_path = root / SETTINGS_REL_PATH
+    if settings_path.is_file():
+        try:
+            default_repo = _read_default_repo(settings_path)
+        except (SyntaxError, ValueError) as exc:
+            errors.append(f"{SETTINGS_REL_PATH.as_posix()}: {exc}")
+        else:
+            if default_repo != own_repo:
+                errors.append(
+                    f"{SETTINGS_REL_PATH.as_posix()}: DEFAULT_REPO is {default_repo!r}, expected {own_repo!r}"
+                )
+
+    pyproject_path = root / PYPROJECT_REL_PATH
+    if not pyproject_path.is_file():
+        errors.append(f"Missing {PYPROJECT_REL_PATH.as_posix()}")
+    else:
+        try:
+            pyproject_data = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+        except tomllib.TOMLDecodeError as exc:
+            errors.append(f"{PYPROJECT_REL_PATH.as_posix()}: invalid TOML ({exc})")
+        else:
+            urls = pyproject_data.get("project", {}).get("urls", {})
+            expected_urls = {
+                "Homepage": f"https://github.com/{own_repo}",
+                "Repository": f"https://github.com/{own_repo}",
+                "Issues": f"https://github.com/{own_repo}/issues",
+            }
+            for key, expected_val in expected_urls.items():
+                if urls.get(key) != expected_val:
+                    errors.append(
+                        f"{PYPROJECT_REL_PATH.as_posix()}: project.urls.{key} is "
+                        f"{urls.get(key)!r}, expected {expected_val!r}"
+                    )
+            if lineage:
+                expected_upstream = f"https://github.com/{lineage[-1]}"
+                if urls.get("Upstream") != expected_upstream:
+                    errors.append(
+                        f"{PYPROJECT_REL_PATH.as_posix()}: project.urls.Upstream is "
+                        f"{urls.get('Upstream')!r}, expected {expected_upstream!r}"
+                    )
+            elif "Upstream" in urls:
+                errors.append(
+                    f"{PYPROJECT_REL_PATH.as_posix()}: unexpected project.urls.Upstream when UPSTREAM_LINEAGE is empty"
+                )
+
+    readme_path = root / README_REL_PATH
+    if not readme_path.is_file():
+        errors.append(f"Missing {README_REL_PATH.as_posix()}")
+    else:
+        readme_text = readme_path.read_text(encoding="utf-8")
+        expected_lineage_block = _render_lineage_markdown_block(own_repo, lineage)
+        if expected_lineage_block not in readme_text:
+            errors.append(
+                f"{README_REL_PATH.as_posix()}: missing or drifted lineage block for {own_repo}"
+            )
+        if LINEAGE_START_MARKER in readme_text and LINEAGE_END_MARKER in readme_text:
+            before, remainder = readme_text.split(LINEAGE_START_MARKER, 1)
+            _inside, after = remainder.split(LINEAGE_END_MARKER, 1)
+            readme_outside = before + after
+        else:
+            readme_outside = readme_text
+
+        if f"https://github.com/{own_repo}/releases" not in readme_outside:
+            errors.append(
+                f"{README_REL_PATH.as_posix()}: missing release URL for {own_repo}"
+            )
+        for match in _GITHUB_RELEASES_URL_RE.finditer(readme_outside):
+            if match.group(1) != own_repo:
+                errors.append(
+                    f"{README_REL_PATH.as_posix()}: release URL references {match.group(1)} instead of {own_repo}"
+                )
+        for upstream_slug in lineage:
+            if upstream_slug in readme_outside:
+                errors.append(
+                    f"{README_REL_PATH.as_posix()}: stale upstream reference {upstream_slug} outside lineage block"
+                )
+
+    issue_cfg_path = root / ISSUE_CONFIG_REL_PATH
+    if issue_cfg_path.is_file():
+        issue_text = issue_cfg_path.read_text(encoding="utf-8")
+        expected_advisory = f"https://github.com/{own_repo}/security/advisories/new"
+        if expected_advisory not in issue_text:
+            errors.append(
+                f"{ISSUE_CONFIG_REL_PATH.as_posix()}: missing advisory URL {expected_advisory}"
+            )
+        for match in _GITHUB_ADVISORIES_URL_RE.finditer(issue_text):
+            if match.group(1) != own_repo:
+                errors.append(
+                    f"{ISSUE_CONFIG_REL_PATH.as_posix()}: advisory URL references {match.group(1)} instead of {own_repo}"
+                )
+
+    cli_skill_path = root / CLI_SKILL_REL_PATH
+    if cli_skill_path.is_file():
+        skill_text = cli_skill_path.read_text(encoding="utf-8")
+        if f"https://github.com/{own_repo}/releases" not in skill_text:
+            errors.append(
+                f"{CLI_SKILL_REL_PATH.as_posix()}: missing release URL for {own_repo}"
+            )
+        if f"`{own_repo}`" not in skill_text:
+            errors.append(
+                f"{CLI_SKILL_REL_PATH.as_posix()}: missing `{own_repo}` default reference"
+            )
+        for match in _GITHUB_RELEASES_URL_RE.finditer(skill_text):
+            if match.group(1) != own_repo:
+                errors.append(
+                    f"{CLI_SKILL_REL_PATH.as_posix()}: release URL references {match.group(1)} instead of {own_repo}"
+                )
+
+    for doc_rel_path in (ARCHITECTURE_DOC_REL_PATH, AGENTS_REL_PATH):
+        doc_path = root / doc_rel_path
+        if doc_path.is_file() and f"`{own_repo}`" not in doc_path.read_text(encoding="utf-8"):
+            errors.append(
+                f"{doc_rel_path.as_posix()}: missing `{own_repo}` reference"
+            )
+
+    excluded = {
+        version_path.resolve(),
+        pyproject_path.resolve(),
+        readme_path.resolve(),
+        (root / "scripts" / "relocate_repo.py").resolve(),
+    }
+    for candidate in _iter_scanned_files(root, excluded):
+        rel_str = candidate.relative_to(root).as_posix()
+        text = candidate.read_text(encoding="utf-8")
+        for upstream_slug in lineage:
+            if upstream_slug in text:
+                errors.append(
+                    f"{rel_str}: stale upstream reference {upstream_slug} (expected {own_repo})"
+                )
+        for pattern in (_NANOLAYER_GITHUB_URL_RE, _NANOLAYER_DOWNLOAD_URL_RE):
+            for match in pattern.finditer(text):
+                if match.group(1) != own_repo:
+                    errors.append(
+                        f"{rel_str}: GitHub URL references {match.group(1)} instead of {own_repo}"
+                    )
+
+    return tuple(dict.fromkeys(errors))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -319,12 +531,41 @@ def main(argv: list[str] | None = None) -> int:
         help="Display current OWN_REPO and UPSTREAM_LINEAGE and exit.",
     )
     parser.add_argument(
+        "--check",
+        action="store_true",
+        help=(
+            "Verify active URLs, skills, docs, and issue templates match "
+            "OWN_REPO and UPSTREAM_LINEAGE without modifying files."
+        ),
+    )
+    parser.add_argument(
         "--root",
         type=Path,
         default=DEFAULT_REPO_ROOT,
         help="Path to the repository root (defaults to parent of scripts/).",
     )
     args = parser.parse_args(argv)
+
+    if args.check:
+        if args.status or args.dry_run or args.target_repo:
+            parser.error(
+                "--check cannot be combined with target_repo, --status, or --dry-run."
+            )
+        drift_errors = check_repository_lineage(repo_root=args.root)
+        if drift_errors:
+            print(
+                f"Repository lineage drift detected ({len(drift_errors)} issue(s)):",
+                file=sys.stderr,
+            )
+            for issue in drift_errors:
+                print(f"  - {issue}", file=sys.stderr)
+            return 1
+        version_path = args.root.resolve() / VERSION_REL_PATH
+        current_repo, _ = read_version_lineage(version_path)
+        print(
+            f"OK: repository references match OWN_REPO ({current_repo}) and UPSTREAM_LINEAGE."
+        )
+        return 0
 
     version_path = args.root.resolve() / VERSION_REL_PATH
     if args.status:
@@ -336,7 +577,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if not args.target_repo:
-        parser.error("target_repo is required unless --status is specified.")
+        parser.error("target_repo is required unless --status or --check is specified.")
 
     try:
         result = relocate_repository(

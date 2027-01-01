@@ -9,6 +9,8 @@ import helpers
 import pytest
 
 from nanolayer.utils import version as version_mod
+from scripts.relocate_repo import check_repository_lineage
+from scripts.relocate_repo import main as relocate_repo_main
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -325,3 +327,6 @@ def test_own_repo_and_upstream_lineage_consistency() -> None:
         f"https://github.com/{version_mod.OWN_REPO}/security/advisories/new"
         in issue_config
     )
+
+    assert check_repository_lineage(repo_root=REPO_ROOT) == ()
+    assert relocate_repo_main(["--check", "--root", str(REPO_ROOT)]) == 0
