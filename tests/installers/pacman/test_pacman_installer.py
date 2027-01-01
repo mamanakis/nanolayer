@@ -44,7 +44,7 @@ def test_is_arch_like(
                 "jq --version && "
                 "! pacman -Qi patch >/dev/null 2>&1 && "
                 'test -z "$(ls -A /var/cache/pacman/pkg 2>/dev/null)" && '
-                'PYTHONPATH="$NL_PYTHONPATH" python3 -m nanolayer install pacman --no-clean-cache --no-preserve-sync-db && '
+                'PYTHONPATH="$NL_PYTHONPATH" python3 -m nanolayer install pacman jq --no-clean-cache --no-preserve-sync-db && '
                 'test -n "$(ls -A /var/lib/pacman/sync 2>/dev/null)"'
             ),
             "archlinux:latest",
