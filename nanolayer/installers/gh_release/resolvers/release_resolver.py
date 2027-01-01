@@ -71,7 +71,7 @@ class ReleaseResolver:
                 r"repository .* not found|remote:\s*Repository not found", stderr, re.I
             ):
                 raise cls.UpstreamNotFoundError(
-                    f"Upstream repository not found (404): {repo}"
+                    f"Upstream repository not found (HTTP 404): {repo}"
                 )
             raise cls._GitRemoteError(stderr or f"exit code {response.returncode}")
 

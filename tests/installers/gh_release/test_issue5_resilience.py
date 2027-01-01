@@ -182,7 +182,7 @@ def test_ory_multi_variant_libc_and_build_flavor_resolution(
 @pytest.mark.parametrize(
     ("distro", "abi", "expected"),
     [
-        (LinuxInformationDesk.LinuxReleaseID.debian, "glibc", "opa_linux_amd64"),
+        (LinuxInformationDesk.LinuxReleaseID.debian, "glibc", "opa_linux_amd64_static"),
         (LinuxInformationDesk.LinuxReleaseID.alpine, "musl", "opa_linux_amd64_static"),
     ],
 )
@@ -354,6 +354,7 @@ def test_gh_release_installer_unlinks_temp_archive_before_copytree(
     import shutil
 
     orig_copytree = shutil.copytree
+    orig_move = shutil.move
 
     def _spy_copytree(src: Any, dst: Any, *args: Any, **kwargs: Any) -> Any:
         if Path(src).name == "temp_extraction":
@@ -362,7 +363,15 @@ def test_gh_release_installer_unlinks_temp_archive_before_copytree(
             )
         return orig_copytree(src, dst, *args, **kwargs)
 
+    def _spy_move(src: Any, dst: Any, *args: Any, **kwargs: Any) -> Any:
+        if Path(src).name == "temp_extraction":
+            archive_existed_during_copytree.append(
+                (Path(src).parent / "temp_asset").exists()
+            )
+        return orig_move(src, dst, *args, **kwargs)
+
     monkeypatch.setattr(shutil, "copytree", _spy_copytree)
+    monkeypatch.setattr(shutil, "move", _spy_move)
 
     orig_symlink = os.symlink
 

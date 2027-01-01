@@ -1,4 +1,5 @@
 import json
+import re
 from typing import Any
 
 import pytest
@@ -248,7 +249,7 @@ def test_cli_gh_release_dry_run_and_json(
 ) -> None:
     bad = runner.invoke(app, ["install", "gh-release", "cli/cli", "gh", "--json"])
     assert bad.exit_code != 0
-    assert "--json requires --dry-run" in bad.output
+    assert "--json requires --dry-run" in re.sub(r"\x1b\[[0-9;]*m", "", bad.output)
 
     monkeypatch.setattr(
         GHReleaseInstaller,
