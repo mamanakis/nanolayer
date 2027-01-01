@@ -1,8 +1,10 @@
+import io
 from pathlib import Path
 from tarfile import is_tarfile
 from typing import Any
 from zipfile import is_zipfile
 
+from nanolayer.installers.gh_release.utils.compressed_file import ZSTFile
 from nanolayer.installers.gh_release.utils.tar_archive import TarArchive
 from nanolayer.installers.gh_release.utils.zip_archive import ZipArchive
 
@@ -15,7 +17,11 @@ class Archive:
         elif is_zipfile(name):
             self._archive = ZipArchive(name)
         else:
-            raise ValueError(f"unsupported archive: {name}")
+            zstd_tar_stream = self._open_zstd_tar_stream(name)
+            if zstd_tar_stream is not None:
+                self._archive = TarArchive.open(fileobj=zstd_tar_stream)
+            else:
+                raise ValueError(f"unsupported archive: {name}")
 
     def __enter__(self) -> "Archive":
         self._archive.__enter__()
@@ -25,8 +31,37 @@ class Archive:
         return self._archive.__exit__(*args, **kwargs)
 
     @staticmethod
-    def is_archive(name: str) -> bool:
-        return is_tarfile(name) or is_zipfile(name)
+    def _has_zstd_magic(name: str) -> bool:
+        try:
+            with open(name, "rb") as f:
+                return ZSTFile.is_magic(f.read(4))
+        except OSError:
+            return False
+
+    @classmethod
+    def _open_zstd_tar_stream(cls, name: str) -> io.BytesIO | None:
+        if not cls._has_zstd_magic(name):
+            return None
+        try:
+            with ZSTFile(name) as zst_file:
+                payload = zst_file.accessor.read()
+        except ZSTFile.BackendUnavailableError:
+            raise
+        except Exception:
+            return None
+        stream = io.BytesIO(payload)
+        if not is_tarfile(stream):
+            return None
+        stream.seek(0)
+        return stream
+
+    @classmethod
+    def is_archive(cls, name: str) -> bool:
+        return (
+            is_tarfile(name)
+            or is_zipfile(name)
+            or cls._open_zstd_tar_stream(name) is not None
+        )
 
     @staticmethod
     def _validate_zip_member_path(target_dir: str | Path, member_name: str) -> None:

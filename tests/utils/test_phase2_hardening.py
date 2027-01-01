@@ -111,6 +111,74 @@ def test_urlopen_with_retry_retries_transient_errors_and_not_404(
     assert not_found_attempts == 1
 
 
+def test_urlopen_with_retry_retries_403_only_with_retry_after(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    secondary_attempts = 0
+    sleeps: list[float] = []
+
+    def _fake_secondary_rate_limit(
+        req: Any, timeout: float | None = None
+    ) -> _DummyResponse:
+        nonlocal secondary_attempts
+        secondary_attempts += 1
+        if secondary_attempts == 1:
+            raise _make_http_error(
+                "https://api.github.com/repos/org/repo/releases",
+                403,
+                {"Retry-After": "0"},
+            )
+        return _DummyResponse(b"ok-after-403")
+
+    monkeypatch.setattr(urllib.request, "urlopen", _fake_secondary_rate_limit)
+    monkeypatch.setattr(http_mod.time, "sleep", sleeps.append)
+
+    with urlopen_with_retry(
+        "https://api.github.com/repos/org/repo/releases",
+        max_retries=2,
+        backoff_seconds=0.1,
+    ) as resp:
+        assert resp.read() == b"ok-after-403"
+    assert secondary_attempts == 2
+    assert len(sleeps) == 1
+
+    plain_403_attempts = 0
+
+    def _fake_plain_403(req: Any, timeout: float | None = None) -> _DummyResponse:
+        nonlocal plain_403_attempts
+        plain_403_attempts += 1
+        raise _make_http_error("https://api.github.com/repos/org/private", 403)
+
+    monkeypatch.setattr(urllib.request, "urlopen", _fake_plain_403)
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        urlopen_with_retry("https://api.github.com/repos/org/private", max_retries=2)
+    assert exc_info.value.code == 403
+    assert plain_403_attempts == 1
+
+
+def test_retry_delay_parses_http_date_and_caps_duration() -> None:
+    import email.utils
+    from datetime import datetime, timedelta, timezone
+
+    future_date = email.utils.format_datetime(
+        datetime.now(timezone.utc) + timedelta(seconds=60), usegmt=True
+    )
+    future_err = _make_http_error(
+        "https://api.github.com/rate_limit", 429, {"Retry-After": future_date}
+    )
+    assert http_mod._retry_delay(0, 0.5, future_err) == http_mod.MAX_RETRY_AFTER_SECONDS
+    future_err.close()
+
+    past_date = email.utils.format_datetime(
+        datetime.now(timezone.utc) - timedelta(seconds=5), usegmt=True
+    )
+    past_err = _make_http_error(
+        "https://api.github.com/rate_limit", 429, {"Retry-After": past_date}
+    )
+    assert http_mod._retry_delay(2, 0.5, past_err) == 0.0
+    past_err.close()
+
+
 def test_archive_extract_blocks_zip_slip_and_extracts_safe_archives(
     tmp_path: Path,
 ) -> None:
@@ -230,6 +298,237 @@ def test_oci_registry_only_refreshes_token_on_401_and_closes_responses(
     assert all(r.closed for r in responses)
 
 
+def test_oci_registry_supports_digest_refs_and_reordered_bearer_params(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pytest.importorskip("pydantic")
+    import hashlib
+
+    from nanolayer.utils import oci_registry as oci_mod
+    from nanolayer.utils.oci_registry import OCIRegistry
+
+    challenge = OCIRegistry._parse_www_authenticate(
+        {
+            "WWW-Authenticate": (
+                'Bearer scope="repository:devcontainers/features/go:pull", '
+                'charset="UTF-8", service="ghcr.io", '
+                'realm="https://ghcr.io/token"'
+            )
+        }
+    )
+    assert challenge.realm == "https://ghcr.io/token"
+    assert challenge.service == "ghcr.io"
+    assert challenge.scope == "repository:devcontainers/features/go:pull"
+
+    minimal_challenge = OCIRegistry._parse_www_authenticate(
+        'WWW-Authenticate: Bearer realm="https://registry.example.io/auth"'
+    )
+    assert minimal_challenge.realm == "https://registry.example.io/auth"
+    assert minimal_challenge.service == ""
+    assert minimal_challenge.scope == ""
+
+    manifest_bytes = json.dumps({"layers": [{"digest": "sha256:abc"}]}).encode("utf-8")
+    digest = f"sha256:{hashlib.sha256(manifest_bytes).hexdigest()}"
+    ref = f"ghcr.io/devcontainers/features/go:1.2.0@{digest}"
+
+    parsed = OCIRegistry.parse_oci(ref)
+    assert parsed.registry == "ghcr.io"
+    assert parsed.path == "devcontainers/features/go"
+    assert parsed.version == digest
+
+    monkeypatch.setattr(
+        oci_mod.OCIRegistry,
+        "_attempt_request",
+        staticmethod(lambda url, headers=None: _DummyResponse(manifest_bytes)),
+    )
+    assert OCIRegistry.get_manifest(ref) == {"layers": [{"digest": "sha256:abc"}]}
+
+    bad_ref = "ghcr.io/devcontainers/features/go@sha256:" + ("0" * 64)
+    with pytest.raises(OCIRegistry.HashException, match="manifest digest"):
+        OCIRegistry.get_manifest(bad_ref)
+
+
+def test_http_env_overrides_and_oci_index_and_ghcr_token_fallback(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    pytest.importorskip("pydantic")
+    import hashlib
+
+    from nanolayer.utils import github as gh_mod
+    from nanolayer.utils import oci_registry as oci_mod
+    from nanolayer.utils.linux_information_desk import LinuxInformationDesk
+    from nanolayer.utils.oci_registry import OCIRegistry
+
+    monkeypatch.setenv("NANOLAYER_HTTP_TIMEOUT", "47.5")
+    monkeypatch.setenv("NANOLAYER_HTTP_RETRIES", "1")
+    seen_timeouts: list[float | None] = []
+
+    def _flaky_urlopen(req: Any, timeout: float | None = None) -> _DummyResponse:
+        seen_timeouts.append(timeout)
+        if len(seen_timeouts) == 1:
+            raise urllib.error.URLError("transient network blip")
+        return _DummyResponse(b"ok")
+
+    monkeypatch.setattr(urllib.request, "urlopen", _flaky_urlopen)
+    monkeypatch.setattr(http_mod.time, "sleep", lambda _s: None)
+    with urlopen_with_retry("https://example.com/item") as resp:
+        assert resp.read() == b"ok"
+    assert seen_timeouts == [47.5, 47.5]
+
+    monkeypatch.setattr(gh_mod, "resolve_github_token", lambda: "ghp_expired")
+    monkeypatch.setattr(oci_mod, "resolve_github_token", lambda: "ghp_expired")
+    token_auth_headers: list[str | None] = []
+
+    def _token_urlopen(req_or_url: Any, **kwargs: Any) -> _DummyResponse:
+        if isinstance(req_or_url, urllib.request.Request):
+            token_auth_headers.append(req_or_url.get_header("Authorization"))
+            raise _make_http_error(req_or_url.full_url, 401)
+        token_auth_headers.append(None)
+        return _DummyResponse(json.dumps({"token": "anon-tok"}).encode("utf-8"))
+
+    monkeypatch.setattr(oci_mod, "urlopen_with_retry", _token_urlopen)
+    tok = OCIRegistry._generate_token(
+        'WWW-Authenticate: Bearer realm="https://ghcr.io/token",service="ghcr.io"'
+    )
+    assert tok == "anon-tok"
+    assert len(token_auth_headers) == 2
+    assert token_auth_headers[0] is not None and token_auth_headers[0].startswith(
+        "Basic "
+    )
+    assert token_auth_headers[1] is None
+
+    monkeypatch.setattr(
+        LinuxInformationDesk,
+        "get_architecture",
+        classmethod(lambda cls: LinuxInformationDesk.Architecture.ARM64),
+    )
+    blob_bytes = b"streamed-layer-payload"
+    blob_digest = f"sha256:{hashlib.sha256(blob_bytes).hexdigest()}"
+    child_manifest = json.dumps(
+        {
+            "layers": [
+                {"mediaType": "application/vnd.in-toto+json", "digest": "sha256:att"},
+                {
+                    "mediaType": "application/vnd.devcontainers.layer.v1+tar",
+                    "digest": blob_digest,
+                },
+            ]
+        }
+    ).encode("utf-8")
+    child_digest = f"sha256:{hashlib.sha256(child_manifest).hexdigest()}"
+    index_manifest = json.dumps(
+        {
+            "manifests": [
+                {
+                    "digest": "sha256:" + ("1" * 64),
+                    "annotations": {
+                        "vnd.docker.reference.type": "attestation-manifest"
+                    },
+                    "platform": {"os": "unknown", "architecture": "unknown"},
+                },
+                {
+                    "digest": "sha256:" + ("2" * 64),
+                    "platform": {"os": "linux", "architecture": "amd64"},
+                },
+                {
+                    "digest": child_digest,
+                    "platform": {"os": "linux", "architecture": "arm64"},
+                },
+            ]
+        }
+    ).encode("utf-8")
+
+    def _index_and_blob_request(
+        url: str, headers: dict[str, str] | None = None
+    ) -> io.BytesIO:
+        if url.endswith("/manifests/latest"):
+            return io.BytesIO(index_manifest)
+        if url.endswith(f"/manifests/{child_digest}"):
+            return io.BytesIO(child_manifest)
+        if url.endswith(f"/blobs/{blob_digest}"):
+            return io.BytesIO(blob_bytes)
+        raise AssertionError(f"unexpected url: {url}")
+
+    monkeypatch.setattr(
+        OCIRegistry, "_attempt_request", staticmethod(_index_and_blob_request)
+    )
+    out_blob = tmp_path / "layer.tgz"
+    OCIRegistry.download_layer(
+        "ghcr.io/org/feature:latest", layer_num=0, output_file=out_blob
+    )
+    assert out_blob.read_bytes() == blob_bytes
+
+
+def test_oci_registry_extract_layer_fallback_without_tar_filter(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    pytest.importorskip("pydantic")
+    import warnings
+
+    from nanolayer.utils.oci_registry import OCIRegistry
+
+    valid_tgz = tmp_path / "feature.tgz"
+    install_bytes = b"#!/bin/sh\necho ok\n"
+    with tarfile.open(valid_tgz, "w:gz") as tf:
+        root_info = tarfile.TarInfo(name="./")
+        root_info.type = tarfile.DIRTYPE
+        root_info.mode = 0o755
+        tf.addfile(root_info)
+
+        script_info = tarfile.TarInfo(name="./install.sh")
+        script_info.size = len(install_bytes)
+        script_info.mode = 0o4755
+        tf.addfile(script_info, io.BytesIO(install_bytes))
+
+    def _fake_download_layer(
+        oci_input: str, layer_num: int, output_file: str | Path
+    ) -> None:
+        del oci_input, layer_num
+        Path(output_file).write_bytes(valid_tgz.read_bytes())
+
+    monkeypatch.setattr(
+        OCIRegistry, "download_layer", staticmethod(_fake_download_layer)
+    )
+    monkeypatch.delattr(tarfile, "tar_filter", raising=False)
+
+    out_dir = tmp_path / "extracted"
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        OCIRegistry.download_and_extract_layer(
+            "ghcr.io/org/feature:1", out_dir, layer_num=0
+        )
+    assert (out_dir / "install.sh").read_bytes() == install_bytes
+
+    def _assert_rejected(info: tarfile.TarInfo, match: str) -> None:
+        bad_tgz = tmp_path / "bad.tgz"
+        with tarfile.open(bad_tgz, "w:gz") as tf:
+            tf.addfile(info, io.BytesIO(b"x") if info.isfile() else None)
+        dest = tmp_path / "bad_out"
+        dest.mkdir(exist_ok=True)
+        with (
+            tarfile.open(bad_tgz, "r:gz") as tf,
+            pytest.raises(ValueError, match=match),
+        ):
+            OCIRegistry._extract_tar_safely(tf, dest)
+
+    traversal = tarfile.TarInfo(name="../escape.txt")
+    traversal.size = 1
+    _assert_rejected(traversal, "Unsafe tar archive member path")
+
+    abs_member = tarfile.TarInfo(name="/etc/passwd")
+    abs_member.size = 1
+    _assert_rejected(abs_member, "Unsafe tar archive member path")
+
+    fifo_member = tarfile.TarInfo(name="dev/pipe")
+    fifo_member.type = tarfile.FIFOTYPE
+    _assert_rejected(fifo_member, "Unsupported special tar member")
+
+    sym_member = tarfile.TarInfo(name="sub/escape_link")
+    sym_member.type = tarfile.SYMTYPE
+    sym_member.linkname = "../../outside"
+    _assert_rejected(sym_member, "Unsafe tar symlink target")
+
+
 def test_urlopen_with_retry_handles_rate_limit_403_only(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -270,6 +569,7 @@ def test_urlopen_with_retry_handles_rate_limit_403_only(
     with pytest.raises(urllib.error.HTTPError) as exc_info:
         urlopen_with_retry("https://api.github.com/repos/x/private", max_retries=2)
     assert exc_info.value.code == 403
+    exc_info.value.close()
     assert perm_attempts == 1
 
 
@@ -303,6 +603,7 @@ def test_invoker_preserves_stderr_in_exception(
 def test_gh_release_installer_unlinks_temp_archive_before_completing(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    pytest.importorskip("pydantic")
     import platform
     import tempfile
     from types import SimpleNamespace
@@ -325,7 +626,9 @@ def test_gh_release_installer_unlinks_temp_archive_before_completing(
             tf.addfile(info, io.BytesIO(content))
 
     monkeypatch.setattr(platform, "system", lambda: "Linux")
-    monkeypatch.setattr(ReleaseResolver, "resolve", classmethod(lambda *a, **k: "v1.0.0"))
+    monkeypatch.setattr(
+        ReleaseResolver, "resolve", classmethod(lambda *a, **k: "v1.0.0")
+    )
     monkeypatch.setattr(
         AssetResolver,
         "resolve",
@@ -339,7 +642,9 @@ def test_gh_release_installer_unlinks_temp_archive_before_completing(
     monkeypatch.setattr(
         GHReleaseInstaller,
         "_open_asset_stream",
-        classmethod(lambda cls, url, headers=None: _DummyResponse(archive_bytes.getvalue())),
+        classmethod(
+            lambda cls, url, headers=None: _DummyResponse(archive_bytes.getvalue())
+        ),
     )
 
     observed_temp_asset_during_chmod: list[bool] = []

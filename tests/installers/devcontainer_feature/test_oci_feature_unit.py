@@ -5,6 +5,10 @@ from types import MappingProxyType, SimpleNamespace
 from typing import Any
 
 import pytest
+
+pytest.importorskip("typer")
+pytest.importorskip("pydantic")
+
 from typer.testing import CliRunner
 
 import nanolayer.installers.devcontainer_feature.oci_feature_installer as installer_mod

@@ -117,6 +117,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
 
     steps:
       - name: Download all binary archives
@@ -126,9 +128,27 @@ jobs:
           merge-multiple: true
           path: dist
 
+      - name: Generate and verify SHA256SUMS
+        run: |
+          (
+            cd dist
+            sha256sum *.tgz | sort -k2 > SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
+          cat dist/SHA256SUMS
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.tgz
+            dist/SHA256SUMS
+
       - name: Create GH Release
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
-          files: dist/*.tgz
+          files: |
+            dist/*.tgz
+            dist/SHA256SUMS
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true

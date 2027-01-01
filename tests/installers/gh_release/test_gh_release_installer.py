@@ -8,74 +8,65 @@ ALPINE_IMAGE = "python:3.14-alpine"
 
 
 @pytest.mark.parametrize(
-    "test_command,expected_result,image,repo,target,flags,docker_platform",
+    "image,docker_platform,scenario_commands",
     [
-        (  # Debian amd64 standard tar.gz
-            "gh --version",
-            0,
+        pytest.param(
             DEBIAN_IMAGE,
-            "cli/cli",
-            "gh",
-            "",
             "linux/amd64",
+            (
+                # 1. Rootless --dry-run --json probe
+                'env GITHUB_TOKEN="${GITHUB_TOKEN:-}" PYTHONPATH="$NL_PYTHONPATH" '
+                '"$PYTHON_BIN" -m nanolayer install gh-release cli/cli gh --dry-run --json '
+                '| grep -q \'"asset_name"\' && '
+                # 2. .tar.gz + custom --bin-location + --force overwrite
+                '$NL_RUN cli/cli gh --bin-location /usr/local/nl-bin && '
+                '/usr/local/nl-bin/gh --version && '
+                '$NL_RUN cli/cli gh --bin-location /usr/local/nl-bin --force && '
+                # 3. Single .gz compressed binary
+                '$NL_RUN jpillora/chisel chisel && chisel --version && '
+                # 4. Monorepo --release-tag-regex + --asset-regex (.zip)
+                r"$NL_RUN bitwarden/clients bw --release-tag-regex 'cli\-' --asset-regex '^bw-oss-' && "
+                "bw --version"
+            ),
+            id="debian-amd64",
         ),
-        (  # Alpine amd64 musl
-            "argocd --help",
-            0,
+        pytest.param(
             ALPINE_IMAGE,
-            "argoproj/argo-cd",
-            "argocd",
-            "",
             "linux/amd64",
+            # Alpine musl ABI filtering + .tar.xz extraction
+            "$NL_RUN upx/upx upx --version v5.0.2 && upx --version",
+            id="alpine-musl-amd64",
         ),
-        (  # Debian arm64 QEMU cross-arch
-            "argocd --help",
-            0,
+        pytest.param(
             DEBIAN_IMAGE,
-            "argoproj/argo-cd",
-            "argocd",
-            "",
             "linux/arm64",
-        ),
-        (  # Non-tar .gz extraction
-            "chisel --version",
-            0,
-            DEBIAN_IMAGE,
-            "jpillora/chisel",
-            "chisel",
-            "",
-            "linux/amd64",
-        ),
-        (  # --release-tag-regex + --asset-regex
-            "bw --version",
-            0,
-            DEBIAN_IMAGE,
-            "bitwarden/clients",
-            "bw",
-            r"--release-tag-regex 'cli\-' --asset-regex '^bw-oss-'",
-            "linux/amd64",
+            # Native linux/arm64 dry-run + .tar.gz installation
+            (
+                'env GITHUB_TOKEN="${GITHUB_TOKEN:-}" PYTHONPATH="$NL_PYTHONPATH" '
+                '"$PYTHON_BIN" -m nanolayer install gh-release cli/cli gh --dry-run --json '
+                '| grep -q \'"asset_name"\' && '
+                "$NL_RUN cli/cli gh && gh --version"
+            ),
+            id="debian-arm64",
         ),
     ],
 )
 def test_gh_release_install(
-    test_command: str,
-    expected_result: int,
     image: str,
-    repo: str,
-    target: str,
-    flags: str,
     docker_platform: str,
+    scenario_commands: str,
 ) -> None:
     pythonpath = get_container_pythonpath(image=image, docker_platform=docker_platform)
     full_test_command = (
+        f"export NL_PYTHONPATH={pythonpath} && "
         f'PYTHON_BIN="$(command -v python3)" && '
         f"if command -v sudo >/dev/null 2>&1; then SUDO=sudo; else SUDO=; fi && "
-        f'$SUDO env PATH="$PATH" GITHUB_TOKEN="${{GITHUB_TOKEN:-}}" PYTHONPATH={pythonpath} '
-        f'"$PYTHON_BIN" -m nanolayer install gh-release {repo} {target} {flags} '
-        f"&& {test_command}"
+        f'NL_RUN="$SUDO env PATH=$PATH GITHUB_TOKEN=${{GITHUB_TOKEN:-}} '
+        f'PYTHONPATH=$NL_PYTHONPATH $PYTHON_BIN -m nanolayer install gh-release" && '
+        f"{scenario_commands}"
     )
 
-    assert expected_result == execute_current_python_in_container(
+    assert 0 == execute_current_python_in_container(
         test_command=full_test_command,
         image=image,
         docker_platform=docker_platform,

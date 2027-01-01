@@ -2,6 +2,8 @@ import pathlib
 
 import pytest
 
+pytest.importorskip("pydantic")
+
 from nanolayer.utils.oci_registry import OCIRegistry
 
 pytestmark = pytest.mark.integration

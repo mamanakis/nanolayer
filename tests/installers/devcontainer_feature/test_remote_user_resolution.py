@@ -3,6 +3,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+pytest.importorskip("pydantic")
+
 from nanolayer.installers.devcontainer_feature.oci_feature_installer import (
     OCIFeatureInstaller,
 )

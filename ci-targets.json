@@ -1,0 +1,77 @@
+{
+  "policy": {
+    "warn_days_before_eol": 90
+  },
+  "python": {
+    "product": "python",
+    "cycles": [
+      "3.12",
+      "3.13",
+      "3.14"
+    ]
+  },
+  "containers": {
+    "ubuntu": {
+      "product": "ubuntu",
+      "cycle": "24.04",
+      "lts_only": true,
+      "image": "ubuntu:24.04",
+      "image_template": "ubuntu:{cycle}",
+      "sync_files": [
+        ".github/workflows/release-binaries.yaml"
+      ]
+    },
+    "debian": {
+      "product": "debian",
+      "cycle": "12",
+      "codename": "bookworm",
+      "lts_only": false,
+      "image": "debian:bookworm-slim",
+      "image_template": "debian:{codename_lower}-slim",
+      "sync_files": [
+        ".github/workflows/release-binaries.yaml",
+        "tests/test_binary_smoke.py"
+      ]
+    },
+    "alpine": {
+      "product": "alpine",
+      "cycle": "3.21",
+      "lts_only": false,
+      "image": "alpine:3.21",
+      "image_template": "alpine:{cycle}",
+      "sync_files": [
+        ".github/workflows/release-binaries.yaml"
+      ]
+    },
+    "almalinux": {
+      "product": "almalinux",
+      "cycle": "9",
+      "lts_only": false,
+      "image": "almalinux:9",
+      "image_template": "almalinux:{cycle}",
+      "sync_files": [
+        "tests/installers/dnf/test_dnf_installer.py"
+      ]
+    },
+    "rockylinux": {
+      "product": "rockylinux",
+      "cycle": "9",
+      "lts_only": false,
+      "image": "rockylinux:9",
+      "image_template": "rockylinux:{cycle}",
+      "sync_files": [
+        "tests/installers/dnf/test_dnf_installer.py"
+      ]
+    },
+    "opensuse": {
+      "product": "opensuse",
+      "cycle": "15.6",
+      "lts_only": false,
+      "image": "opensuse/leap:15.6",
+      "image_template": "opensuse/leap:{cycle}",
+      "sync_files": [
+        "tests/installers/zypper/test_zypper_installer.py"
+      ]
+    }
+  }
+}

@@ -1,7 +1,11 @@
+import logging
 import os
 import platform
+import shutil
 from enum import Enum
 from typing import Optional
+
+logger = logging.getLogger(__name__)
 
 
 class EnvFile:
@@ -32,6 +36,14 @@ class ProcFile:
 
 class LinuxInformationDesk:
     OS_RELEASE_PATH = "/etc/os-release"
+    FALLBACK_OS_RELEASE_PATH: Optional[str] = "/usr/lib/os-release"
+    PACKAGE_MANAGER_FAMILIES: tuple[tuple[str, tuple[str, ...]], ...] = (
+        ("apt-get", ("apt-get",)),
+        ("apk", ("apk",)),
+        ("dnf", ("dnf", "dnf5", "microdnf", "tdnf", "yum")),
+        ("pacman", ("pacman",)),
+        ("zypper", ("zypper",)),
+    )
 
     class Bitness(Enum):
         B32BIT = "32bit"
@@ -94,24 +106,40 @@ class LinuxInformationDesk:
         ubuntu = "ubuntu"
         debian = "debian"
         alpine = "alpine"
+        wolfi = "wolfi"
         rhel = "rhel"
         fedora = "fedora"
+        amzn = "amzn"
+        azurelinux = "azurelinux"
+        mariner = "mariner"
+        photon = "photon"
         opensuse = "opensuse"
+        sles = "sles"
         raspbian = "raspbian"
         manjaro = "manjaro"
         arch = "arch"
 
     @classmethod
+    def _resolve_os_release_path(cls) -> str:
+        if os.path.exists(cls.OS_RELEASE_PATH):
+            return cls.OS_RELEASE_PATH
+        if cls.FALLBACK_OS_RELEASE_PATH and os.path.exists(
+            cls.FALLBACK_OS_RELEASE_PATH
+        ):
+            return cls.FALLBACK_OS_RELEASE_PATH
+        return cls.OS_RELEASE_PATH
+
+    @classmethod
     def _get_release_id_str(cls, id_like: bool = False) -> str:
         # Reading OS metadata does not require elevated privileges.
-        parsed_os_release = EnvFile.parse(cls.OS_RELEASE_PATH)
+        parsed_os_release = EnvFile.parse(cls._resolve_os_release_path())
 
         if id_like:
-            os_release_id = parsed_os_release.get("ID_LIKE")
-            if os_release_id is None:
-                os_release_id = parsed_os_release["ID"]
+            os_release_id = parsed_os_release.get("ID_LIKE", "").strip()
+            if not os_release_id:
+                os_release_id = parsed_os_release.get("ID", "").strip()
         else:
-            os_release_id = parsed_os_release["ID"]
+            os_release_id = parsed_os_release.get("ID", "").strip()
 
         return os_release_id
 
@@ -129,26 +157,76 @@ class LinuxInformationDesk:
     def get_release_id(
         cls, id_like: bool = False
     ) -> Optional["LinuxInformationDesk.LinuxReleaseID"]:
-        os_release_id = cls._get_release_id_str(id_like=id_like).lower()
+        tokens = set(cls._get_release_id_str(id_like=id_like).lower().split())
 
-        if "ubuntu" in os_release_id:
+        if "ubuntu" in tokens:
             return cls.LinuxReleaseID.ubuntu
-        if "debian" in os_release_id:
+        if tokens & {"debian", "kali", "devuan"}:
             return cls.LinuxReleaseID.debian
-        if "alpine" in os_release_id:
+        if "alpine" in tokens:
             return cls.LinuxReleaseID.alpine
-        if "fedora" in os_release_id:
+        if "wolfi" in tokens or "chainguard" in tokens:
+            return cls.LinuxReleaseID.wolfi
+        if tokens & {"fedora", "nobara"}:
             return cls.LinuxReleaseID.fedora
-        if "opensuse" in os_release_id:
+        if any(t == "opensuse" or t.startswith("opensuse-") for t in tokens):
             return cls.LinuxReleaseID.opensuse
-        if "rhel" in os_release_id:
+        if tokens & {"sles", "suse", "sle-micro", "sl-micro"}:
+            return cls.LinuxReleaseID.sles
+        if tokens & {"rhel", "centos", "almalinux", "rocky", "ol"}:
             return cls.LinuxReleaseID.rhel
-        if "raspbian" in os_release_id:
+        if "amzn" in tokens:
+            return cls.LinuxReleaseID.amzn
+        if "azurelinux" in tokens:
+            return cls.LinuxReleaseID.azurelinux
+        if "mariner" in tokens:
+            return cls.LinuxReleaseID.mariner
+        if "photon" in tokens:
+            return cls.LinuxReleaseID.photon
+        if "raspbian" in tokens:
             return cls.LinuxReleaseID.raspbian
-        if "manjaro" in os_release_id:
+        if "manjaro" in tokens:
             return cls.LinuxReleaseID.manjaro
-        if "arch" in os_release_id:
+        if tokens & {"arch", "archlinux", "cachyos", "endeavouros", "artix"}:
             return cls.LinuxReleaseID.arch
+        return None
+
+    @classmethod
+    def is_release_or_path_fallback(
+        cls,
+        supported_ids: frozenset["LinuxInformationDesk.LinuxReleaseID"],
+        fallback_binaries: tuple[str, ...],
+    ) -> bool:
+        try:
+            release_id = cls.get_release_id(id_like=True)
+        except FileNotFoundError:
+            release_id = None
+
+        if release_id is not None:
+            return release_id in supported_ids
+
+        for binary in fallback_binaries:
+            if shutil.which(binary) is not None:
+                logger.warning(
+                    "Unrecognized Linux distribution in os-release; "
+                    "falling back to detected %r package manager in PATH",
+                    binary,
+                )
+                return True
+        return False
+
+    @classmethod
+    def detect_package_manager_family_from_path(cls) -> Optional[str]:
+        for family, binaries in cls.PACKAGE_MANAGER_FAMILIES:
+            for binary in binaries:
+                if shutil.which(binary) is not None:
+                    logger.warning(
+                        "Unrecognized Linux distribution in os-release; "
+                        "auto-dispatching to %r via detected %r in PATH",
+                        family,
+                        binary,
+                    )
+                    return family
         return None
 
     @staticmethod

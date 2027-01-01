@@ -8,6 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
+pytest.importorskip("pydantic")
+
 from nanolayer.installers.gh_release.gh_release_installer import GHReleaseInstaller
 from nanolayer.installers.gh_release.resolvers.asset_resolver import AssetResolver
 from nanolayer.installers.gh_release.resolvers.binary_resolver import BinaryResolver
@@ -204,6 +206,49 @@ def test_binary_resolver_handles_folder_named_like_binary(tmp_path: Path) -> Non
             tar.addfile(info, io.BytesIO(content))
 
     assert BinaryResolver.resolve(str(archive_path), ["btop"]) == ["btop/bin/btop"]
+
+
+def test_binary_resolver_matches_target_suffixed_binary_and_rejects_unrelated_subcommands(
+    tmp_path: Path,
+) -> None:
+    suffixed_archive = tmp_path / "yt-dlp-linux.tar.gz"
+    _create_tar_gz(
+        suffixed_archive,
+        [
+            ("README.md", b"# readme\n", 0o644),
+            ("LICENSE", b"MIT\n", 0o644),
+            ("yt-dlp_linux", b"#!/bin/sh\necho yt-dlp\n", 0o755),
+        ],
+    )
+    assert BinaryResolver.resolve(str(suffixed_archive), ["yt-dlp"]) == ["yt-dlp_linux"]
+
+    triple_archive = tmp_path / "mytool-triple.tar.gz"
+    _create_tar_gz(
+        triple_archive,
+        [
+            ("mytool/README.txt", b"docs\n", 0o644),
+            (
+                "mytool/bin/mytool-v1.2.0-x86_64-unknown-linux-gnu",
+                b"#!/bin/sh\necho ok\n",
+                0o755,
+            ),
+            ("mytool/bin/mytool-admin", b"#!/bin/sh\necho admin\n", 0o755),
+        ],
+    )
+    assert BinaryResolver.resolve(str(triple_archive), ["mytool"]) == [
+        "mytool/bin/mytool-v1.2.0-x86_64-unknown-linux-gnu"
+    ]
+
+    unrelated_only = tmp_path / "unrelated.tar.gz"
+    _create_tar_gz(
+        unrelated_only,
+        [
+            ("README.md", b"docs\n", 0o644),
+            ("mytool-admin", b"#!/bin/sh\necho admin\n", 0o755),
+        ],
+    )
+    with pytest.raises(BinaryResolver.BinaryResolverError, match="no binary named mytool"):
+        BinaryResolver.resolve(str(unrelated_only), ["mytool"])
 
 
 def test_gh_release_install_handles_non_tar_gz_and_zip_archives(

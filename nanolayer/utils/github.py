@@ -5,9 +5,10 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from nanolayer.utils.http import DEFAULT_HTTP_TIMEOUT, urlopen_with_retry
+from nanolayer.utils.http import resolve_http_timeout, urlopen_with_retry
 
 logger = logging.getLogger(__name__)
+_unauthenticated_warning_emitted = False
 
 GITHUB_TOKEN_ENV_VARS = ("GITHUB_TOKEN", "GH_TOKEN")
 GITHUB_TOKEN_SECRET_PATHS = (
@@ -53,35 +54,63 @@ def get_github_headers(
     return headers
 
 
+def _warn_if_unauthenticated(headers: dict[str, str]) -> None:
+    global _unauthenticated_warning_emitted
+    if "Authorization" not in headers and not _unauthenticated_warning_emitted:
+        _unauthenticated_warning_emitted = True
+        logger.warning(
+            "Making unauthenticated GitHub API requests; set GITHUB_TOKEN or GH_TOKEN "
+            "to avoid low rate limits (60 requests/hour)."
+        )
+
+
+def _log_if_rate_limited(
+    exc: urllib.error.HTTPError, url: str, authenticated: bool
+) -> None:
+    if exc.code not in (403, 429):
+        return
+    headers = exc.headers
+    is_rate_limit = exc.code == 429 or (
+        headers is not None
+        and (
+            headers.get("X-RateLimit-Remaining") == "0"
+            or headers.get("Retry-After") is not None
+        )
+    )
+    if is_rate_limit:
+        hint = (
+            "Wait and retry or use a token with higher quota."
+            if authenticated
+            else "Set GITHUB_TOKEN or GH_TOKEN to increase the GitHub API rate limit."
+        )
+        logger.warning("GitHub API rate limit hit (HTTP %s) for %s. %s", exc.code, url, hint)
+
+
 def github_urlopen(
     url: str,
     extra_headers: dict[str, str] | None = None,
     *,
-    timeout: float = DEFAULT_HTTP_TIMEOUT,
+    timeout: float | None = None,
 ) -> http.client.HTTPResponse:
+    effective_timeout = resolve_http_timeout() if timeout is None else timeout
     headers = get_github_headers(extra_headers, include_auth=True)
-    if "Authorization" not in headers:
-        logger.warning(
-            "Unauthenticated GitHub request to %s; set GITHUB_TOKEN or GH_TOKEN to avoid API rate limits.",
-            url,
-        )
+    _warn_if_unauthenticated(headers)
     request = urllib.request.Request(url=url, headers=headers)
     try:
-        return urlopen_with_retry(request, timeout=timeout)
+        return urlopen_with_retry(request, timeout=effective_timeout)
     except urllib.error.HTTPError as exc:
         if exc.code == 401 and "Authorization" in headers:
+            exc.close()
             logger.warning(
-                "GitHub token was rejected with HTTP 401 for %s; retrying unauthenticated.",
+                "GitHub token rejected (HTTP 401) for %s; retrying without authentication.",
                 url,
             )
-            exc.close()
             fallback_headers = get_github_headers(extra_headers, include_auth=False)
             fallback_req = urllib.request.Request(url=url, headers=fallback_headers)
-            return urlopen_with_retry(fallback_req, timeout=timeout)
-        if exc.code in (403, 429):
-            logger.warning(
-                "GitHub HTTP %s for %s; ensure a valid GITHUB_TOKEN or GH_TOKEN is configured to avoid rate limiting.",
-                exc.code,
-                url,
-            )
+            try:
+                return urlopen_with_retry(fallback_req, timeout=effective_timeout)
+            except urllib.error.HTTPError as fallback_exc:
+                _log_if_rate_limited(fallback_exc, url, authenticated=False)
+                raise
+        _log_if_rate_limited(exc, url, authenticated="Authorization" in headers)
         raise

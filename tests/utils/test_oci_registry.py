@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+pytest.importorskip("pydantic")
+
 from nanolayer.utils.oci_registry import OCIRegistry
 
 REGISTRY = "https://registry.example.invalid"

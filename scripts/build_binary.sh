@@ -37,6 +37,7 @@ docker run --rm \
       --name "$BINARY_NAME" \
       --collect-all nanolayer \
       --copy-metadata nanolayer \
+      --hidden-import compression.zstd \
       --specpath build \
       --clean \
       nanolayer/__main__.py

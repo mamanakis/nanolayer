@@ -6,6 +6,8 @@ from typing import Optional
 
 import pytest
 
+pytest.importorskip("pydantic")
+
 from nanolayer.installers.gh_release.resolvers.asset_resolver import AssetResolver
 from nanolayer.installers.gh_release.resolvers.release_resolver import ReleaseResolver
 from nanolayer.utils.linux_information_desk import LinuxInformationDesk
@@ -303,8 +305,20 @@ def test_opentofu_discards_sidecars_and_prefers_tar_gz_in_any_order(
             [],
             "tool-linux-x86_64.zip",
         ),
+        (
+            "example/tar-zst-vs-raw", "v1.0.0", "tool",
+            ["tool-linux-x86_64", "tool-linux-x86_64.zst", "tool-linux-x86_64.tar.zst"],
+            [],
+            "tool-linux-x86_64.tar.zst",
+        ),
+        (
+            "example/tzst-vs-zst", "v1.0.0", "tool",
+            ["tool-linux-x86_64.zst", "tool-linux-x86_64.tzst"],
+            [],
+            "tool-linux-x86_64.tzst",
+        ),
     ],
-    ids=["mise-formats", "shellcheck-formats", "zip-over-tar-xz"],
+    ids=["mise-formats", "shellcheck-formats", "zip-over-tar-xz", "tar-zst-over-raw", "tzst-over-zst"],
 )
 def test_format_tie_uses_preference_hierarchy(monkeypatch, repo, tag, binary, candidates, excluded, expected):
     _mock_env(monkeypatch, LinuxInformationDesk.Architecture.x86_64, excluded + candidates)
@@ -416,6 +430,36 @@ def test_misc_filters_apk_and_pem_sidecars(monkeypatch: pytest.MonkeyPatch) -> N
         AssetResolver.resolve("caddyserver/caddy", "v2.9.0", ["caddy"]).name
         == "caddy_2.9.0_linux_amd64.tar.gz"
     )
+
+    _mock_env(
+        monkeypatch,
+        LinuxInformationDesk.Architecture.x86_64,
+        [
+            "cosign-linux-amd64.tar.zst",
+            "cosign-linux-amd64.tar.zst.sigstore",
+            "cosign-linux-amd64.tar.zst.sigstore.json",
+            "cosign-linux-amd64.tar.zst.bundle",
+            "cosign-linux-amd64.tar.zst.minisig",
+            "cosign-linux-amd64.intoto.jsonl",
+            "cosign-linux-amd64.spdx.sbom",
+            "cosign-linux-amd64.cdx",
+            "cosign-linux-amd64.flatpak",
+        ],
+    )
+    assert (
+        AssetResolver.resolve("sigstore/cosign", "v2.5.0", ["cosign"]).name
+        == "cosign-linux-amd64.tar.zst"
+    )
+
+    parsed_asset = AssetResolver.ReleaseAsset.model_validate(
+        {
+            "name": "tool-linux-amd64.tar.gz",
+            "browser_download_url": "https://example.com/tool.tar.gz",
+            "size": 128,
+            "digest": "sha256:0123456789abcdef",
+        }
+    )
+    assert parsed_asset.digest == "sha256:0123456789abcdef"
 
 
 def test_glibc_prefers_neutral_over_musl_when_no_gnu_label(

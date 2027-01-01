@@ -6,9 +6,16 @@ pytestmark = pytest.mark.integration
 DEBIAN_IMAGE = "mcr.microsoft.com/devcontainers/python:3.14-bookworm"
 
 
-def test_devcontainer_feature_install() -> None:
+@pytest.mark.parametrize(
+    "docker_platform",
+    [
+        pytest.param("linux/amd64", id="bookworm-amd64"),
+        pytest.param("linux/arm64", id="bookworm-arm64"),
+    ],
+)
+def test_devcontainer_feature_install(docker_platform: str) -> None:
     pythonpath = get_container_pythonpath(
-        image=DEBIAN_IMAGE, docker_platform="linux/amd64"
+        image=DEBIAN_IMAGE, docker_platform=docker_platform
     )
     marker_file = "/tmp/nanolayer-feature-check.txt"
     feature_ref = "ghcr.io/devcontainers-extra/features/bash-command:1.0.0"
@@ -18,7 +25,7 @@ def test_devcontainer_feature_install() -> None:
         f"$SUDO rm -f {marker_file} && "
         f'$SUDO env PATH="$PATH" GITHUB_TOKEN="${{GITHUB_TOKEN:-}}" PYTHONPATH={pythonpath} '
         f'"$PYTHON_BIN" -m nanolayer install devcontainer-feature {feature_ref} '
-        f"--remote-user vscode --env GREETING=hello-nanolayer "
+        f"--remote-user vscode --env GREETING=hello-nanolayer --verbose "
         f'--option "command=printenv _REMOTE_USER GREETING > {marker_file}" && '
         f'grep -qx "vscode" {marker_file} && '
         f'grep -qx "hello-nanolayer" {marker_file} && '
@@ -29,5 +36,5 @@ def test_devcontainer_feature_install() -> None:
     assert 0 == execute_current_python_in_container(
         test_command=full_test_command,
         image=DEBIAN_IMAGE,
-        docker_platform="linux/amd64",
+        docker_platform=docker_platform,
     )

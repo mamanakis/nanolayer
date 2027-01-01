@@ -1,6 +1,8 @@
+import hashlib
 import json
 import os
 import platform
+import re
 import site
 import stat
 import subprocess
@@ -11,6 +13,7 @@ from pathlib import Path
 from typing import Optional
 
 REPO_ROOT = str(Path(__file__).resolve().parent.parent)
+_PREPARED_BASE_IMAGES: set[str] = set()
 
 
 def _host_docker_platform() -> str:
@@ -25,7 +28,8 @@ def _host_docker_platform() -> str:
 def _needs_native_deps(image: str, docker_platform: str = "linux/amd64") -> bool:
     host_py = f"python:{sys.version_info.major}.{sys.version_info.minor}"
     return (
-        "alpine" in image.lower()
+        sys.platform != "linux"
+        or "alpine" in image.lower()
         or host_py not in image.lower()
         or docker_platform != _host_docker_platform()
     )
@@ -67,6 +71,175 @@ def _load_runtime_dependencies(repo_root: str) -> list[str]:
     return list(data["project"]["dependencies"])
 
 
+def _python_bootstrap_lines(requirements_expr: str) -> list[str]:
+    py312_check = (
+        "python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)'"
+        " >/dev/null 2>&1"
+    )
+    return [
+        f"if ! {py312_check} || ! python3 -m pip --version >/dev/null 2>&1; then",
+        "  if command -v apk >/dev/null 2>&1; then",
+        "    apk add --no-cache python3 py3-pip || apk add --no-cache python-3.12 py3.12-pip",
+        "  elif command -v apt-get >/dev/null 2>&1; then",
+        "    apt-get update && apt-get install -y --no-install-recommends python3 python3-pip",
+        "  elif command -v dnf >/dev/null 2>&1; then",
+        f"    if {py312_check}; then",
+        "      dnf install -y python3-pip",
+        "    elif dnf install -y python3.12 python3.12-pip; then",
+        '      ln -sf "$(command -v python3.12)" /usr/local/bin/python3',
+        "      hash -r",
+        "    else",
+        "      dnf install -y python3 python3-pip",
+        "    fi",
+        "    dnf clean all",
+        "  elif command -v pacman >/dev/null 2>&1; then",
+        "    pacman -Sy --noconfirm --needed python python-pip",
+        "    rm -rf /var/cache/pacman/pkg/*",
+        "  elif command -v zypper >/dev/null 2>&1; then",
+        f"    if {py312_check}; then",
+        "      zypper --non-interactive install --no-recommends python3-pip",
+        "    elif zypper --non-interactive install --no-recommends python312 python312-pip; then",
+        '      ln -sf "$(command -v python3.12)" /usr/local/bin/python3',
+        "      hash -r",
+        "    else",
+        "      zypper --non-interactive install --no-recommends python3 python3-pip",
+        "    fi",
+        "    zypper --non-interactive clean --all",
+        "  else",
+        '    echo "No supported package manager found to install Python 3.12+ and pip" >&2',
+        "    exit 1",
+        "  fi",
+        "fi",
+        'PIP_BREAK_FLAG=""',
+        'if python3 -m pip install --help 2>/dev/null | grep -q -- "--break-system-packages"; then',
+        '  PIP_BREAK_FLAG="--break-system-packages"',
+        "fi",
+        f"python3 -m pip install --no-cache-dir $PIP_BREAK_FLAG -r {requirements_expr}",
+    ]
+
+
+def _cache_scope_slug(scope: str, image: str, docker_platform: str) -> str:
+    raw = f"{scope}-{docker_platform}-{image}".lower()
+    return re.sub(r"[^a-z0-9._-]+", "-", raw).strip("-")[:120]
+
+
+def _local_docker_builder() -> str:
+    context = os.environ.get("DOCKER_CONTEXT", "").strip()
+    if context:
+        return context
+    try:
+        res = subprocess.run(
+            ["docker", "context", "show"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return "default"
+    if res.returncode == 0 and res.stdout.strip():
+        return res.stdout.strip()
+    return "default"
+
+
+def _prepare_cached_base_image(
+    image: str,
+    docker_platform: str,
+    dependencies: list[str],
+) -> Optional[str]:
+    cache_scope = os.environ.get("NANOLAYER_DOCKER_CACHE_SCOPE", "").strip()
+    if not cache_scope:
+        return None
+
+    bootstrap_lines = [
+        "#!/bin/sh",
+        "set -e",
+        *_python_bootstrap_lines('"/tmp/nanolayer-bootstrap/requirements.txt"'),
+    ]
+    bootstrap_script = "\n".join(bootstrap_lines) + "\n"
+    reqs_content = "\n".join(dependencies) + "\n"
+    digest_payload = json.dumps(
+        {
+            "image": image,
+            "platform": docker_platform,
+            "deps": dependencies,
+            "bootstrap": bootstrap_script,
+        },
+        sort_keys=True,
+    ).encode("utf-8")
+    tag_hash = hashlib.sha256(digest_payload).hexdigest()[:12]
+    local_tag = f"nanolayer-ci-base:{tag_hash}"
+
+    if local_tag in _PREPARED_BASE_IMAGES:
+        return local_tag
+
+    has_gha_cache = bool(os.environ.get("ACTIONS_RUNTIME_TOKEN")) and bool(
+        os.environ.get("ACTIONS_CACHE_URL") or os.environ.get("ACTIONS_RESULTS_URL")
+    )
+    buildx_builder = os.environ.get("NANOLAYER_BUILDX_BUILDER", "").strip()
+    slug = _cache_scope_slug(cache_scope, image, docker_platform)
+
+    with tempfile.TemporaryDirectory() as ctx_dir:
+        ctx_path = Path(ctx_dir)
+        (ctx_path / "requirements.txt").write_bytes(reqs_content.encode("utf-8"))
+        (ctx_path / "bootstrap.sh").write_bytes(bootstrap_script.encode("utf-8"))
+        dockerfile = (
+            f"FROM {image}\n"
+            "COPY requirements.txt bootstrap.sh /tmp/nanolayer-bootstrap/\n"
+            "RUN sh /tmp/nanolayer-bootstrap/bootstrap.sh && rm -rf /tmp/nanolayer-bootstrap\n"
+        )
+        (ctx_path / "Dockerfile").write_bytes(dockerfile.encode("utf-8"))
+
+        cmd = [
+            "docker",
+            "buildx",
+            "build",
+        ]
+        if buildx_builder:
+            cmd.extend(["--builder", buildx_builder])
+        cmd.extend(
+            [
+                "--platform",
+                docker_platform,
+                "--load",
+                "-t",
+                local_tag,
+            ]
+        )
+        if has_gha_cache:
+            cmd.extend(
+                [
+                    "--cache-from",
+                    f"type=gha,scope={slug}",
+                    "--cache-to",
+                    f"type=gha,mode=max,scope={slug}",
+                ]
+            )
+        cmd.append(str(ctx_path))
+
+        print(" ".join(cmd), flush=True)
+        res = subprocess.run(cmd, check=False)
+        if res.returncode != 0 and has_gha_cache:
+            fallback_cmd = [
+                "docker",
+                "buildx",
+                "build",
+                "--platform",
+                docker_platform,
+                "--load",
+                "-t",
+                local_tag,
+                str(ctx_path),
+            ]
+            print(" ".join(fallback_cmd), flush=True)
+            res = subprocess.run(fallback_cmd, check=False)
+
+        if res.returncode != 0:
+            return None
+
+    _PREPARED_BASE_IMAGES.add(local_tag)
+    return local_tag
+
+
 def _generate_test_feature(
     output_dir: Path,
     feature_id: str,
@@ -101,39 +274,7 @@ def _generate_test_feature(
         (src_dir / "requirements.txt").write_text(
             "\n".join(dependencies) + "\n", encoding="utf-8"
         )
-        py312_check = (
-            "python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)'"
-            " >/dev/null 2>&1"
-        )
-        install_lines.extend(
-            [
-                f"if ! {py312_check} || ! python3 -m pip --version >/dev/null 2>&1; then",
-                "  if command -v apk >/dev/null 2>&1; then",
-                "    apk add --no-cache python3 py3-pip",
-                "  elif command -v apt-get >/dev/null 2>&1; then",
-                "    apt-get update && apt-get install -y --no-install-recommends python3 python3-pip",
-                "  elif command -v dnf >/dev/null 2>&1; then",
-                f"    if {py312_check}; then",
-                "      dnf install -y python3-pip",
-                "    elif dnf install -y python3.12 python3.12-pip; then",
-                '      ln -sf "$(command -v python3.12)" /usr/local/bin/python3',
-                "      hash -r",
-                "    else",
-                "      dnf install -y python3 python3-pip",
-                "    fi",
-                "    dnf clean all",
-                "  else",
-                '    echo "No supported package manager found to install Python 3.12+ and pip" >&2',
-                "    exit 1",
-                "  fi",
-                "fi",
-                'PIP_BREAK_FLAG=""',
-                'if python3 -m pip install --help 2>/dev/null | grep -q -- "--break-system-packages"; then',
-                '  PIP_BREAK_FLAG="--break-system-packages"',
-                "fi",
-                'python3 -m pip install --no-cache-dir $PIP_BREAK_FLAG -r "$(dirname "$0")/requirements.txt"',
-            ]
-        )
+        install_lines.extend(_python_bootstrap_lines('"$(dirname "$0")/requirements.txt"'))
     if setup_command:
         install_lines.append(setup_command)
     _write_executable(src_dir / "install.sh", "\n".join(install_lines) + "\n")
@@ -235,6 +376,17 @@ def execute_current_python_in_container(
     dependencies = (
         _load_runtime_dependencies(working_tree_dir) if needs_native_deps else None
     )
+    effective_image = image
+    if dependencies is not None:
+        cached_image = _prepare_cached_base_image(
+            image=image,
+            docker_platform=docker_platform,
+            dependencies=dependencies,
+        )
+        if cached_image is not None:
+            effective_image = cached_image
+            dependencies = None
+            run_env["BUILDX_BUILDER"] = _local_docker_builder()
 
     try:
         with tempfile.TemporaryDirectory() as tempdir:
@@ -245,7 +397,7 @@ def execute_current_python_in_container(
                 mounts=mounts,
                 container_env=container_env,
                 setup_command=setup_command,
-                image=image,
+                image=effective_image,
                 test_command=test_command,
                 dependencies=dependencies,
                 feature_name=feature_name,

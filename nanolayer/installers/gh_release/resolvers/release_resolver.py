@@ -7,8 +7,6 @@ import subprocess
 from typing import Optional
 from urllib.error import HTTPError
 
-from natsort import natsorted
-
 from nanolayer.utils.github import github_urlopen
 
 logger = logging.getLogger(__name__)
@@ -24,11 +22,21 @@ class ReleaseResolver:
     class NoReleasesFoundError(ReleaseResolverError):
         pass
 
+    class _GitRemoteError(Exception):
+        pass
+
     GIT_VERSION_TAG_REGEX = r"(?:tags\/)([0-9A-Za-z+\-\_|.]+)\\?$"
     PRERELEASE_TAG_REGEX = re.compile(
-        r"(?i)(?:(?:^|[-._])(?:alpha|beta|rc|pre|preview|dev|nightly|canary|snapshot)(?:[-._]?\d+)*"
+        r"(?i)(?:(?:^|[-._/])(?:alpha|beta|rc|pre|preview|dev|nightly|canary|snapshot)(?:[-._]?\d+(?:[-._]\d+)*)?"
         r"|\d(?:alpha|beta|rc)\d*"
-        r"|(?:^|[-._])v?\d+\.\d+\.\d+-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)"
+        r"|(?:^|[-._/])v?\d+\.\d+\.\d+-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)"
+        r"(?:\+[0-9A-Za-z.-]+)?$"
+    )
+    SEMVER_TAG_REGEX = re.compile(
+        r"^(?:.*?(?:[-_/.]|(?<=[A-Za-z])(?=\d)))??[vV]?"
+        r"(?P<release>\d+(?:\.\d+)+)"
+        r"(?:-(?P<hyphen_pre>[0-9A-Za-z][0-9A-Za-z._-]*)"
+        r"|[_.]?(?P<alpha_pre>[A-Za-z][0-9A-Za-z._-]*))?"
         r"(?:\+[0-9A-Za-z.-]+)?$"
     )
 
@@ -57,44 +65,85 @@ class ReleaseResolver:
             text=True,
             check=False,
         )
-        if response.returncode == 0:
-            matches = [
-                re.findall(cls.GIT_VERSION_TAG_REGEX, line.strip())
-                for line in response.stdout.splitlines()
-            ]
-            # merge match tuples into a full version string
-            stringified_matches = [match[0] for match in matches if len(match) == 1]
-
-            if release_tag_regex is not None:
-                stringified_matches = cls._filter_tags_by_regex(
-                    stringified_matches, release_tag_regex
+        if response.returncode != 0:
+            stderr = (response.stderr or "").strip()
+            if re.search(
+                r"repository .* not found|remote:\s*Repository not found", stderr, re.I
+            ):
+                raise cls.UpstreamNotFoundError(
+                    f"Upstream repository not found (HTTP 404): {repo}"
                 )
-            return stringified_matches
-        stderr = (response.stderr or "").strip()
-        if re.search(
-            r"repository .* not found|remote:\s*Repository not found", stderr, re.I
-        ):
-            raise cls.UpstreamNotFoundError(
-                f"Upstream repository not found (404): {repo}"
+            raise cls._GitRemoteError(stderr or f"exit code {response.returncode}")
+
+        matches = [
+            re.findall(cls.GIT_VERSION_TAG_REGEX, line.strip())
+            for line in response.stdout.splitlines()
+        ]
+        # merge match tuples into a full version string
+        stringified_matches = [match[0] for match in matches if len(match) == 1]
+
+        if release_tag_regex is not None:
+            stringified_matches = cls._filter_tags_by_regex(
+                stringified_matches, release_tag_regex
             )
-        logger.debug(
-            "git ls-remote failed for %s (rc=%s): %s",
-            repo,
-            response.returncode,
-            stderr,
-        )
-        return []
+        return stringified_matches
 
     @classmethod
     def valid_version(cls, value: str) -> bool:
-        normalized_value = value.lstrip("v")
+        normalized_value = value.lstrip("vV")
         return bool(normalized_value) and (
             normalized_value[0].isalpha() or normalized_value[0].isdigit()
         )
 
     @staticmethod
-    def _version_sort_key(version: str) -> str:
-        return version.removeprefix("v").removeprefix("V")
+    def _tokenize_natural(value: str) -> tuple[tuple[int, int, str], ...]:
+        tokens: list[tuple[int, int, str]] = []
+        for part in re.split(r"(\d+)", value):
+            if not part:
+                continue
+            if part.isdigit():
+                tokens.append((0, int(part), ""))
+            else:
+                tokens.append((1, 0, part.lower()))
+        return tuple(tokens)
+
+    @classmethod
+    def _version_sort_key(
+        cls, version: str
+    ) -> tuple[
+        int,
+        tuple[int, ...],
+        int,
+        tuple[tuple[int, int, str], ...],
+        tuple[tuple[int, int, str], ...],
+    ]:
+        normalized = version.removeprefix("v").removeprefix("V")
+        match = cls.SEMVER_TAG_REGEX.match(version)
+        if match is not None:
+            parts = [int(p) for p in match.group("release").split(".")]
+            while parts and parts[-1] == 0:
+                parts.pop()
+            core = tuple(parts)
+            prerelease_str = match.group("hyphen_pre") or match.group("alpha_pre")
+            is_stable = 0 if (prerelease_str or cls.is_prerelease_tag(version)) else 1
+            prerelease_key: list[tuple[int, int, str]] = []
+            if prerelease_str:
+                for ident in re.split(r"[._-]", prerelease_str):
+                    if not ident:
+                        continue
+                    if ident.isdigit():
+                        prerelease_key.append((0, int(ident), ""))
+                    else:
+                        prerelease_key.extend(cls._tokenize_natural(ident))
+            return (
+                1,
+                core,
+                is_stable,
+                tuple(prerelease_key),
+                cls._tokenize_natural(normalized),
+            )
+        is_stable = 0 if cls.is_prerelease_tag(version) else 1
+        return (0, (), is_stable, (), cls._tokenize_natural(normalized))
 
     @classmethod
     def get_latest_git_version_tag(
@@ -132,7 +181,7 @@ class ReleaseResolver:
                     release_tag_regex,
                 )
 
-        return str(natsorted(valid_versions, key=cls._version_sort_key)[-1])
+        return max(valid_versions, key=cls._version_sort_key)
 
     @classmethod
     def get_latest_release_tag(
@@ -146,16 +195,18 @@ class ReleaseResolver:
                 f"https://api.github.com/repos/{repo}/releases"
             ) as response:
                 release_dicts = json.loads(response.read())
-        except HTTPError as e:
-            if e.code == 404:
+        except HTTPError as exc:
+            if exc.code == 404:
+                exc.close()
                 raise cls.UpstreamNotFoundError(
                     f"Upstream repository not found (HTTP 404): {repo}"
-                ) from e
-            if e.code in (403, 429):
+                ) from exc
+            if exc.code in (403, 429):
+                exc.close()
                 raise cls.ReleaseResolverError(
-                    f"GitHub API rate limit or access denied (HTTP {e.code}) "
+                    f"GitHub API rate limit or access denied (HTTP {exc.code}) "
                     f"for {repo}; set GITHUB_TOKEN or GH_TOKEN"
-                ) from e
+                ) from exc
             raise
 
         published = [
@@ -194,7 +245,7 @@ class ReleaseResolver:
                     release_tag_regex,
                 )
         release_tags = [release["tag_name"] for release in candidates]
-        return str(natsorted(release_tags, key=cls._version_sort_key)[-1])
+        return max(release_tags, key=cls._version_sort_key)
 
     @classmethod
     def _git_exists(cls) -> bool:
@@ -209,8 +260,10 @@ class ReleaseResolver:
                 return not json.loads(response.read()).get("draft", False)
         except HTTPError as e:
             if e.code == 404:
+                e.close()
                 return False
             if e.code in (403, 429):
+                e.close()
                 raise cls.ReleaseResolverError(
                     f"GitHub API rate limit or access denied (HTTP {e.code}) "
                     f"for {repo}; set GITHUB_TOKEN or GH_TOKEN"
@@ -227,22 +280,45 @@ class ReleaseResolver:
         prerelease: bool = False,
     ) -> str:
         if asked_version == "latest":
-            if use_github_api or not cls._git_exists():
-                return cls.get_latest_release_tag(
-                    repo, release_tag_regex, prerelease=prerelease
-                )
-            return cls.get_latest_git_version_tag(
+            if not use_github_api and cls._git_exists():
+                try:
+                    return cls.get_latest_git_version_tag(
+                        repo, release_tag_regex, prerelease=prerelease
+                    )
+                except cls._GitRemoteError as exc:
+                    logger.debug(
+                        "git ls-remote failed for %s (%s); falling back to GitHub Releases API",
+                        repo,
+                        exc,
+                    )
+            return cls.get_latest_release_tag(
                 repo, release_tag_regex, prerelease=prerelease
             )
 
-        if cls._git_exists() and not use_github_api:
-            versions = cls.get_version_tags(repo, release_tag_regex)
-            if asked_version in versions:
-                return asked_version
-            if f"v{asked_version}" in versions:
-                return f"v{asked_version}"
+        candidates = [asked_version]
+        if asked_version.startswith(("v", "V")):
+            if len(asked_version) > 1:
+                candidates.append(asked_version[1:])
         else:
-            for candidate in (asked_version, f"v{asked_version}"):
+            candidates.append(f"v{asked_version}")
+
+        versions: list[str] | None = None
+        if cls._git_exists() and not use_github_api:
+            try:
+                versions = cls.get_version_tags(repo, release_tag_regex)
+            except cls._GitRemoteError as exc:
+                logger.debug(
+                    "git ls-remote failed for %s (%s); falling back to GitHub Releases API",
+                    repo,
+                    exc,
+                )
+
+        if versions is not None:
+            for candidate in candidates:
+                if candidate in versions:
+                    return candidate
+        else:
+            for candidate in candidates:
                 if (
                     release_tag_regex is not None
                     and re.match(release_tag_regex, candidate) is None
@@ -252,6 +328,6 @@ class ReleaseResolver:
                     return candidate
 
         raise cls.ReleaseResolverError(
-            f"Could not find a release for {repo} asked version: {asked_version!r} "
-            f"(tag regex: {release_tag_regex!r})"
+            f"Could not find a release for asked version: {asked_version} "
+            f"in {repo!r} (tag regex: {release_tag_regex!r})"
         )

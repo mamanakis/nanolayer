@@ -1,6 +1,6 @@
 import tempfile
 from pathlib import Path
-from typing import Union
+from typing import Any, Union
 
 from nanolayer.installers.devcontainer_feature.models.devcontainer_feature import (
     Feature,
@@ -11,6 +11,34 @@ from nanolayer.utils.oci_registry import OCIRegistry
 class OCIFeature:
     DEVCONTAINER_JSON_FILENAME = "devcontainer-feature.json"
     DEVCONTAINER_FILE_NAME_ANNOTATION = "org.opencontainers.image.title"
+
+    @classmethod
+    def _select_feature_layer_index(cls, manifest: dict[str, Any]) -> int:
+        layers = manifest.get("layers") or []
+        if len(layers) == 1:
+            return 0
+        if not layers:
+            raise AssertionError("feature oci should have 1 layer only")
+
+        devcontainer_indices = [
+            idx
+            for idx, layer in enumerate(layers)
+            if str(layer.get("mediaType", ""))
+            .lower()
+            .startswith("application/vnd.devcontainers")
+        ]
+        if len(devcontainer_indices) == 1:
+            return devcontainer_indices[0]
+
+        payload_indices = [
+            idx
+            for idx, layer in enumerate(layers)
+            if not OCIRegistry.AUX_LAYER_MEDIATYPE_REGEX.search(
+                str(layer.get("mediaType", ""))
+            )
+        ]
+        assert len(payload_indices) == 1, "feature oci should have 1 layer only"
+        return payload_indices[0]
 
     @staticmethod
     def download(oci_feature_ref: str, output_dir: Union[str, Path]) -> str:
@@ -23,18 +51,18 @@ class OCIFeature:
         output_dir.parent.mkdir(parents=True, exist_ok=True)
 
         manifest = OCIRegistry.get_manifest(oci_feature_ref)
-
-        assert len(manifest["layers"]) == 1, "feature oci should have 1 layer only"
-
-        file_name = manifest["layers"][0]["annotations"][
-            OCIFeature.DEVCONTAINER_FILE_NAME_ANNOTATION
-        ]
+        layer_idx = OCIFeature._select_feature_layer_index(manifest)
+        annotations = manifest["layers"][layer_idx].get("annotations") or {}
+        file_name = annotations.get(
+            OCIFeature.DEVCONTAINER_FILE_NAME_ANNOTATION,
+            "devcontainer-feature.tgz",
+        )
 
         file_location = output_dir.joinpath(file_name)
 
         OCIRegistry.download_layer(
             oci_input=oci_feature_ref,
-            layer_num=0,
+            layer_num=layer_idx,
             output_file=file_location,
         )
 

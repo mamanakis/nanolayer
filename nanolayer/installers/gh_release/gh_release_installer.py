@@ -1,3 +1,6 @@
+import hashlib
+import hmac
+import http.client
 import logging
 import os
 import platform
@@ -5,7 +8,10 @@ import shutil
 import tempfile
 import urllib.parse
 import urllib.request
+from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from nanolayer.installers.gh_release.resolvers.asset_resolver import AssetResolver
 from nanolayer.installers.gh_release.resolvers.binary_resolver import BinaryResolver
@@ -32,8 +38,31 @@ class GHReleaseInstaller:
     class GHReleaseInstallerError(Exception):
         pass
 
+    @dataclass(frozen=True)
+    class ResolutionResult:
+        repo: str
+        binary_names: tuple[str, ...]
+        tag: str
+        asset_name: str
+        browser_download_url: str
+        size: int
+        digest: str | None = None
+
+        def to_dict(self) -> dict[str, Any]:
+            return {
+                "repo": self.repo,
+                "binary_names": list(self.binary_names),
+                "tag": self.tag,
+                "asset_name": self.asset_name,
+                "browser_download_url": self.browser_download_url,
+                "size": self.size,
+                "digest": self.digest,
+            }
+
     @classmethod
-    def _open_asset_stream(cls, url: str, headers: dict[str, str] | None = None):
+    def _open_asset_stream(
+        cls, url: str, headers: dict[str, str] | None = None
+    ) -> http.client.HTTPResponse:
         if not url.startswith(("http://", "https://")):
             raise ValueError("only http/https links are permitted")
 
@@ -53,6 +82,31 @@ class GHReleaseInstaller:
         with cls._open_asset_stream(url, headers=headers) as response:
             return response.read()
 
+    @staticmethod
+    def _iter_response_chunks(
+        response: Any, chunk_size: int = 65536
+    ) -> Iterator[bytes]:
+        try:
+            chunk = response.read(chunk_size)
+        except TypeError:
+            data = response.read()
+            if data:
+                yield data
+            return
+        while chunk:
+            yield chunk
+            chunk = response.read(chunk_size)
+
+    @classmethod
+    def _stream_asset_to_path(cls, url: str, target: Path) -> None:
+        try:
+            with cls._open_asset_stream(url) as response, open(target, "wb") as f:
+                for chunk in cls._iter_response_chunks(response):
+                    f.write(chunk)
+        except BaseException:
+            target.unlink(missing_ok=True)
+            raise
+
     @classmethod
     def _download_asset(cls, url: str, target: Path) -> None:
         target = Path(target)
@@ -61,13 +115,38 @@ class GHReleaseInstaller:
 
         target.parent.mkdir(parents=True, exist_ok=True)
 
-        if cls.__dict__.get("_get_asset") is not _ORIG_GH_GET_ASSET:
+        if cls.__dict__.get("_get_asset") is not _DEFAULT_GET_ASSET_DESCRIPTOR:
             with open(target, "wb") as f:
                 f.write(cls._get_asset(url))
             return
 
-        with cls._open_asset_stream(url) as response, open(target, "wb") as f:
-            shutil.copyfileobj(response, f)
+        cls._stream_asset_to_path(url, target)
+
+    @classmethod
+    def _verify_asset_digest(
+        cls, asset_path: Path, expected_digest: str | None, asset_name: str
+    ) -> None:
+        if not expected_digest:
+            return
+        algo, sep, expected_hex = expected_digest.strip().partition(":")
+        if not sep or algo.lower() != "sha256":
+            logger.debug(
+                "Skipping unsupported digest format %r for %s",
+                expected_digest,
+                asset_name,
+            )
+            return
+        expected_hex = expected_hex.strip().lower()
+        hasher = hashlib.sha256()
+        with open(asset_path, "rb") as f:
+            for chunk in iter(lambda: f.read(65536), b""):
+                hasher.update(chunk)
+        actual_hex = hasher.hexdigest().lower()
+        if not hmac.compare_digest(actual_hex, expected_hex):
+            raise cls.GHReleaseInstallerError(
+                f"SHA-256 digest mismatch for {asset_name!r}: "
+                f"expected sha256:{expected_hex}, got sha256:{actual_hex}"
+            )
 
     @classmethod
     def _resolve_and_validate_dir(
@@ -96,49 +175,19 @@ class GHReleaseInstaller:
                     os.chmod(os.path.join(root, d), octal_permissions)
 
     @classmethod
-    def install(
+    def _resolve_release_and_asset(
         cls,
         repo: str,
         binary_names: list[str],
-        lib_name: str | None = None,
-        bin_location: str | Path | None = None,
-        lib_location: str | Path | None = None,
         asset_regex: str | None = None,
         version: str = "latest",
-        force: bool = False,
         release_tag_regex: str | None = None,
         filter_assets_by_architecture: bool = True,
         filter_assets_by_platform: bool = True,
         filter_assets_by_misc: bool = True,
         filter_assets_by_bitness: bool = True,
         prerelease: bool = False,
-    ) -> None:
-        if lib_name is None or lib_name == "":
-            lib_name = binary_names[0]
-
-        if "linux" not in platform.system().lower():
-            raise ValueError(
-                f"Currently only the Linux platform is supported (got {platform.system().lower()})"
-            )
-
-        # will raise an exception if bin_location is given and is not a directory
-        resolved_bin_location = cls._resolve_and_validate_dir(
-            bin_location, cls.DEFAULT_BIN_LOCATION
-        )
-        resolved_lib_location = cls._resolve_and_validate_dir(
-            lib_location, cls.DEFAULT_LIB_LOCATION
-        )
-
-        final_binary_locations: list[Path] = []
-        for binary_name in binary_names:
-            final_binary_location = resolved_bin_location.joinpath(binary_name)
-            if final_binary_location.exists() and not force:
-                raise cls.GHReleaseInstallerError(
-                    f"target {final_binary_location} already exists"
-                )
-            final_binary_locations.append(final_binary_location)
-
-        # Will raise an exception if release for the requested version does not exist
+    ) -> tuple[str, AssetResolver.ReleaseAsset]:
         release_version = ReleaseResolver.resolve(
             asked_version=version,
             repo=repo,
@@ -147,7 +196,6 @@ class GHReleaseInstaller:
         )
 
         try:
-            # will raise an exception if more or less than a single asset can meet the requirements
             resolved_asset = AssetResolver.resolve(
                 repo=repo,
                 release_version=release_version,
@@ -179,6 +227,116 @@ class GHReleaseInstaller:
                 stable_only=False,
             )
 
+        return release_version, resolved_asset
+
+    @classmethod
+    def resolve(
+        cls,
+        repo: str,
+        binary_names: list[str],
+        asset_regex: str | None = None,
+        version: str = "latest",
+        release_tag_regex: str | None = None,
+        filter_assets_by_architecture: bool = True,
+        filter_assets_by_platform: bool = True,
+        filter_assets_by_misc: bool = True,
+        filter_assets_by_bitness: bool = True,
+        prerelease: bool = False,
+    ) -> "GHReleaseInstaller.ResolutionResult":
+        release_version, resolved_asset = cls._resolve_release_and_asset(
+            repo=repo,
+            binary_names=binary_names,
+            asset_regex=asset_regex,
+            version=version,
+            release_tag_regex=release_tag_regex,
+            filter_assets_by_architecture=filter_assets_by_architecture,
+            filter_assets_by_platform=filter_assets_by_platform,
+            filter_assets_by_misc=filter_assets_by_misc,
+            filter_assets_by_bitness=filter_assets_by_bitness,
+            prerelease=prerelease,
+        )
+        return cls.ResolutionResult(
+            repo=repo,
+            binary_names=tuple(binary_names),
+            tag=release_version,
+            asset_name=resolved_asset.name,
+            browser_download_url=resolved_asset.browser_download_url,
+            size=getattr(resolved_asset, "size", 0),
+            digest=getattr(resolved_asset, "digest", None),
+        )
+
+    @classmethod
+    def install(
+        cls,
+        repo: str,
+        binary_names: list[str],
+        lib_name: str | None = None,
+        bin_location: str | Path | None = None,
+        lib_location: str | Path | None = None,
+        asset_regex: str | None = None,
+        version: str = "latest",
+        force: bool = False,
+        release_tag_regex: str | None = None,
+        filter_assets_by_architecture: bool = True,
+        filter_assets_by_platform: bool = True,
+        filter_assets_by_misc: bool = True,
+        filter_assets_by_bitness: bool = True,
+        prerelease: bool = False,
+        dry_run: bool = False,
+    ) -> None:
+        if dry_run:
+            cls.resolve(
+                repo=repo,
+                binary_names=binary_names,
+                asset_regex=asset_regex,
+                version=version,
+                release_tag_regex=release_tag_regex,
+                filter_assets_by_architecture=filter_assets_by_architecture,
+                filter_assets_by_platform=filter_assets_by_platform,
+                filter_assets_by_misc=filter_assets_by_misc,
+                filter_assets_by_bitness=filter_assets_by_bitness,
+                prerelease=prerelease,
+            )
+            return
+
+        if lib_name is None or lib_name == "":
+            lib_name = binary_names[0]
+
+        if "linux" not in platform.system().lower():
+            raise ValueError(
+                f"Currently only the Linux platform is supported (got {platform.system().lower()})"
+            )
+
+        # will raise an exception if bin_location is given and is not a directory
+        resolved_bin_location = cls._resolve_and_validate_dir(
+            bin_location, cls.DEFAULT_BIN_LOCATION
+        )
+        resolved_lib_location = cls._resolve_and_validate_dir(
+            lib_location, cls.DEFAULT_LIB_LOCATION
+        )
+
+        final_binary_locations: list[Path] = []
+        for binary_name in binary_names:
+            final_binary_location = resolved_bin_location.joinpath(binary_name)
+            if final_binary_location.exists() and not force:
+                raise cls.GHReleaseInstallerError(
+                    f"target {final_binary_location} already exists"
+                )
+            final_binary_locations.append(final_binary_location)
+
+        _release_version, resolved_asset = cls._resolve_release_and_asset(
+            repo=repo,
+            binary_names=binary_names,
+            asset_regex=asset_regex,
+            version=version,
+            release_tag_regex=release_tag_regex,
+            filter_assets_by_architecture=filter_assets_by_architecture,
+            filter_assets_by_platform=filter_assets_by_platform,
+            filter_assets_by_misc=filter_assets_by_misc,
+            filter_assets_by_bitness=filter_assets_by_bitness,
+            prerelease=prerelease,
+        )
+
         logger.info("resolved asset: %s", resolved_asset.name)
 
         with tempfile.TemporaryDirectory() as tempdir:
@@ -188,6 +346,11 @@ class GHReleaseInstaller:
             temp_extraction_path = tempdir_path.joinpath("temp_extraction")
             cls._download_asset(
                 url=resolved_asset.browser_download_url, target=temp_asset_path
+            )
+            cls._verify_asset_digest(
+                temp_asset_path,
+                getattr(resolved_asset, "digest", None),
+                resolved_asset.name,
             )
             if not Archive.is_archive(str(temp_asset_path)):
                 if len(binary_names) > 1:
@@ -231,19 +394,22 @@ class GHReleaseInstaller:
                         binary_names
                     )
                     if is_library:
-                        target_lib_location = resolved_lib_location.joinpath(lib_name)
-                        if target_lib_location.exists() and not force:
-                            raise cls.GHReleaseInstallerError(
-                                f"{target_lib_location} already exists"
-                            )
                         logger.info(
                             "archive recognized as library (contains additional files outside of requested binaries)"
                         )
+                        target_lib_location = resolved_lib_location.joinpath(lib_name)
+
                         logger.info(
                             "extracting %s into %s",
                             resolved_asset.name,
                             target_lib_location,
                         )
+
+                        if target_lib_location.exists() and not force:
+                            raise cls.GHReleaseInstallerError(
+                                f"{target_lib_location} already exists"
+                            )
+
                         archive_file.extractall(str(temp_extraction_path))
                     else:
                         for archive_member_name in archive_member_names:
@@ -251,11 +417,11 @@ class GHReleaseInstaller:
                                 archive_member_name, str(temp_extraction_path)
                             )
 
-                # Free downloaded archive space before moving/copying extracted payload.
+                # Remove the downloaded archive immediately after extraction to
+                # minimize peak disk usage before copying into the final target.
                 temp_asset_path.unlink(missing_ok=True)
 
                 if is_library:
-                    target_lib_location = resolved_lib_location.joinpath(lib_name)
                     try:
                         if not target_lib_location.exists():
                             shutil.move(
@@ -273,6 +439,7 @@ class GHReleaseInstaller:
                             f"{target_lib_location} already exists"
                         ) from exc
 
+                    # execute permissions
                     cls._recursive_chmod(target_lib_location, cls.BIN_PERMISSIONS)
                     for (
                         _binary_name,
@@ -317,4 +484,4 @@ class GHReleaseInstaller:
                         )
 
 
-_ORIG_GH_GET_ASSET = GHReleaseInstaller.__dict__["_get_asset"]
+_DEFAULT_GET_ASSET_DESCRIPTOR = GHReleaseInstaller.__dict__["_get_asset"]

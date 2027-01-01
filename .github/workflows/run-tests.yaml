@@ -11,6 +11,7 @@ on:
         options:
           - all
           - lint-unit
+          - security
           - packaging-registry
           - integration
           - binary
@@ -18,6 +19,9 @@ on:
   push:
     branches:
       - main
+
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -42,13 +46,17 @@ jobs:
               - 'nanolayer/**'
               - 'tests/**'
               - 'scripts/**'
-              - '.github/workflows/run-tests.yaml'
+              - 'ci-targets.json'
+              - '.github/dependabot.yml'
+              - '.github/workflows/**'
               - 'pyproject.toml'
             packaging_files:
               - 'nanolayer/__main__.py'
               - 'pyproject.toml'
+              - 'ci-targets.json'
               - 'scripts/build_binary.sh'
               - '.github/workflows/run-tests.yaml'
+              - '.github/workflows/release-binaries.yaml'
               - 'tests/test_binary_smoke.py'
 
   lint-and-typecheck:
@@ -62,12 +70,51 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: "pyproject.toml"
       - name: Install dependencies
         run: python -m pip install -e '.[dev]'
       - name: Lint with ruff
-        run: ruff check nanolayer tests
+        run: ruff check .
       - name: Type-check with mypy
-        run: mypy nanolayer tests
+        run: mypy nanolayer tests scripts
+
+  security-scan:
+    needs: [changes]
+    if: ${{ (github.event_name != 'workflow_dispatch' && needs.changes.outputs.relevant_files == 'true') || (github.event_name == 'workflow_dispatch' && (github.event.inputs.stage == 'all' || github.event.inputs.stage == '' || github.event.inputs.stage == 'security')) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+          cache: "pip"
+          cache-dependency-path: "pyproject.toml"
+      - name: Install shipped runtime package into isolated venv
+        run: |
+          python -m venv /tmp/nanolayer-audit-venv
+          /tmp/nanolayer-audit-venv/bin/pip install .
+      - name: Install Trivy CLI
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download --repo aquasecurity/trivy --pattern 'trivy_*_Linux-64bit.tar.gz' -D /tmp
+          tar -xzf /tmp/trivy_*_Linux-64bit.tar.gz -C /usr/local/bin trivy
+          trivy --version
+      - name: Report runtime dependency advisories (non-blocking summary)
+        run: |
+          {
+            echo "### Trivy Runtime Dependency Scan Summary"
+            echo ""
+            echo '```text'
+            trivy fs --scanners vuln --pkg-types library --severity LOW,MEDIUM,HIGH,CRITICAL --exit-code 0 /tmp/nanolayer-audit-venv
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Enforce critical fixable runtime dependency gate
+        run: |
+          trivy fs --scanners vuln --pkg-types library --severity CRITICAL --ignore-unfixed --exit-code 1 /tmp/nanolayer-audit-venv
 
   unit-tests:
     needs: [changes]
@@ -84,6 +131,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
+          cache: "pip"
+          cache-dependency-path: "pyproject.toml"
       - name: Install dependencies
         run: python -m pip install -e '.[dev]'
       - name: Run offline unit tests
@@ -104,12 +153,15 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
+          cache: "pip"
+          cache-dependency-path: "pyproject.toml"
       - name: Install packaging test dependencies
         run: python -m pip install -e '.[dev]'
-      - name: Build, upload and test the installed CLI
+      - name: Build wheel and test the installed CLI
         run: python -m pytest -m packaging -v tests/test_packaging.py
 
   run-tests:
+    name: Integration (${{ matrix.config.name }})
     needs: [changes]
     if: ${{ (github.event_name != 'workflow_dispatch' && needs.changes.outputs.relevant_files == 'true') || (github.event_name == 'workflow_dispatch' && (github.event.inputs.stage == 'all' || github.event.inputs.stage == '' || github.event.inputs.stage == 'integration')) }}
 
@@ -117,45 +169,92 @@ jobs:
       fail-fast: false
       matrix:
         config:
-          - name: "pkg-managers"
-            subtest_dir: "tests/installers/apt tests/installers/apt_get tests/installers/apk tests/installers/aptitude tests/installers/dnf"
-          - name: "gh-release-and-feature"
+          - name: "pkg-managers-amd64"
+            runner: "ubuntu-latest"
+            subtest_dir: "tests/installers/apt tests/installers/apt_get tests/installers/apk tests/installers/aptitude tests/installers/dnf tests/installers/pacman tests/installers/zypper"
+            pytest_filter: "not arm64"
+          - name: "pkg-managers-arm64"
+            runner: "ubuntu-24.04-arm"
+            subtest_dir: "tests/installers/apt tests/installers/apt_get tests/installers/apk tests/installers/aptitude tests/installers/dnf tests/installers/pacman tests/installers/zypper"
+            pytest_filter: "arm64"
+          - name: "gh-release-and-feature-amd64"
+            runner: "ubuntu-latest"
             subtest_dir: "tests/installers/gh_release tests/installers/devcontainer_feature"
+            pytest_filter: "not arm64"
+          - name: "gh-release-and-feature-arm64"
+            runner: "ubuntu-24.04-arm"
+            subtest_dir: "tests/installers/gh_release tests/installers/devcontainer_feature"
+            pytest_filter: "arm64"
 
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.config.runner }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - name: "Install latest devcontainer CLI"
         run: npm install -g @devcontainers/cli
 
       - name: Set up Docker Buildx
+        id: buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          use: false
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-
-      - name: "Test docker platform"
+      - name: Prepare GitHub Actions cache runtime helper
         run: |
-          DOCKER_DEFAULT_PLATFORM=linux/arm64 docker run -t ubuntu uname -a
+          mkdir -p .gha-cache-export
+          cat <<'EOF' > .gha-cache-export/action.yml
+          name: "Export GitHub Actions Cache Env"
+          runs:
+            using: "node24"
+            main: "index.mjs"
+          EOF
+          cat <<'EOF' > .gha-cache-export/index.mjs
+          import { appendFileSync } from "node:fs";
+          const envFile = process.env.GITHUB_ENV;
+          if (envFile) {
+            const token = process.env.ACTIONS_RUNTIME_TOKEN || "";
+            if (token) process.stdout.write(`::add-mask::${token}\n`);
+            const entries = {
+              ACTIONS_CACHE_URL: process.env.ACTIONS_CACHE_URL || process.env.ACTIONS_RESULTS_URL || "",
+              ACTIONS_RESULTS_URL: process.env.ACTIONS_RESULTS_URL || "",
+              ACTIONS_CACHE_SERVICE_V2: process.env.ACTIONS_CACHE_SERVICE_V2 || "",
+              ACTIONS_RUNTIME_TOKEN: token,
+            };
+            for (const [key, val] of Object.entries(entries)) {
+              if (val && !val.includes("\n") && !val.includes("\r")) {
+                appendFileSync(envFile, `${key}=${val}\n`, "utf8");
+              }
+            }
+          }
+          EOF
+
+      - name: Export GitHub Actions cache runtime
+        uses: ./.gha-cache-export
+
+      - name: Clean up cache runtime helper
+        if: always()
+        run: rm -rf .gha-cache-export
 
       - name: "Set up Python 3.14"
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
+          cache: "pip"
+          cache-dependency-path: "pyproject.toml"
 
       - name: "Install python dependencies"
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install --upgrade build setuptools wheel setuptools-scm
-          python -m pip install -e '.[dev]'
+        run: python -m pip install -e '.[dev]'
 
       - name: Run Docker-backed integration tests
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NANOLAYER_DOCKER_CACHE_SCOPE: ${{ matrix.config.name }}
+          NANOLAYER_BUILDX_BUILDER: ${{ steps.buildx.outputs.name }}
         run: |
-          python -m pytest -m integration -s -v ${{ matrix.config.subtest_dir }}
+          python -m pytest -m integration -k "${{ matrix.config.pytest_filter }}" -s -v ${{ matrix.config.subtest_dir }}
 
   registry-integration:
     needs: [changes]
@@ -168,6 +267,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
+          cache: "pip"
+          cache-dependency-path: "pyproject.toml"
       - name: Install dependencies
         run: python -m pip install -e '.[dev]'
       - name: Check the live OCI registry
@@ -193,6 +294,8 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
+          cache: "pip"
+          cache-dependency-path: "pyproject.toml"
 
       - name: Install pytest
         run: python -m pip install pytest
