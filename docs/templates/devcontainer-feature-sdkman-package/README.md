@@ -13,6 +13,7 @@ This directory provides a copy-ready starter template for authoring [SDKMAN!](ht
 | **`java` / `mvn` / `gradle` missing in non-interactive shells** | Persists `$SDKMAN_DIR/candidates/<candidate>/current/bin` (plus `JAVA_HOME`, `MAVEN_HOME`, `GRADLE_HOME`, `KOTLIN_HOME`) via `nanolayer_env_export` while wiring `sdkman-init.sh` for interactive `sdk` commands. |
 | **`set -u` crashes & interactive self-update prompts** | Enforces `sdkman_auto_answer=true` and `sdkman_selfupdate_feature=false` in `$SDKMAN_DIR/etc/config`, bootstraps via `nanolayer_download` (`?rcupdate=false`), and isolates `sdkman-init.sh` from `nounset` shell traps. |
 | **Floating Java vendor tags (`21-tem`, `17-tem`, `21`)** | Resolves partial Java version/vendor selectors against `sdk list java` identifiers automatically before falling back to exact version strings. |
+| **3-feature JVM chains (`java` + `ebaskoro/sdkman` + `bash-command`)** | Supports `jdkVersion` (`"none"`, `"latest"`, `"21-tem"`, `"17-tem"`) to provision a missing or pinned JDK alongside `maven`/`gradle`/`kotlin`/`sbt`/`ant` in a single OCI pull. |
 
 ---
 

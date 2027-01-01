@@ -10,6 +10,10 @@ require_root
 
 CANDIDATE="${CANDIDATE:-${PACKAGE:-}}"
 VERSION="${VERSION:-latest}"
+JDK_VERSION="${JDKVERSION:-${JDK_VERSION:-none}}"
+if [ -z "$JDK_VERSION" ]; then
+    JDK_VERSION="none"
+fi
 SDKMAN_DIR="${SDKMANDIR:-${SDKMAN_DIR:-/usr/local/sdkman}}"
 INSTALL_MISSING_SDKMAN="${INSTALLMISSINGSDKMAN:-${INSTALL_MISSING_SDKMAN:-true}}"
 
@@ -22,12 +26,16 @@ if [ -n "$CANDIDATE" ]; then
     esac
 fi
 
-case "$VERSION" in
-    "" | -* | *[!A-Za-z0-9._+-]*)
-        echo "ERROR: 'version' contains invalid characters (got '$VERSION')." >&2
-        exit 1
-        ;;
-esac
+for _ver_pair in "version:$VERSION" "jdkVersion:$JDK_VERSION"; do
+    _label="${_ver_pair%%:*}"
+    _val="${_ver_pair#*:}"
+    case "$_val" in
+        "" | -* | *[!A-Za-z0-9._+-]*)
+            echo "ERROR: '$_label' contains invalid characters (got '$_val')." >&2
+            exit 1
+            ;;
+    esac
+done
 
 case "$SDKMAN_DIR" in
     /*)
@@ -53,7 +61,7 @@ if [ ! -s "$SDKMAN_DIR/bin/sdkman-init.sh" ]; then
         exit 1
     fi
     nanolayer_install_pkg "ca-certificates,bash,curl,zip,unzip,tar,gzip,findutils"
-elif [ -n "$CANDIDATE" ]; then
+elif [ -n "$CANDIDATE" ] || [ "$JDK_VERSION" != "none" ]; then
     if ! command -v bash >/dev/null 2>&1 \
         || ! command -v curl >/dev/null 2>&1 \
         || ! command -v zip >/dev/null 2>&1 \
@@ -146,101 +154,137 @@ purge_sdkman_caches() {
     chmod -R a+rX "$SDKMAN_DIR" 2>/dev/null || true
 }
 
-if [ -z "$CANDIDATE" ]; then
+if [ -z "$CANDIDATE" ] && [ "$JDK_VERSION" = "none" ]; then
     purge_sdkman_caches
     exit 0
 fi
 
 # Note: sdkman-init.sh references unset shell variables internally, so source it without 'bash -u'.
-if ! nanolayer_exec \
-    --user "$SDKMAN_USER" \
-    --env "SDKMAN_DIR=$SDKMAN_DIR" \
-    -- bash -c '
-        set -e
-        _cand="$1"
-        _ver="$2"
-        # shellcheck disable=SC1091
-        . "$SDKMAN_DIR/bin/sdkman-init.sh"
-        if [ "$_ver" = "latest" ]; then
-            sdk install "$_cand" </dev/null
-            exit 0
-        fi
-        _resolved="$_ver"
-        if [ "$_cand" = "java" ]; then
-            _list_out=$(sdk list java </dev/null || true)
-            _exact=""
-            _primary=""
-            _fallback=""
-            while IFS="|" read -r _ _ _ _ _ _id _; do
-                _id="${_id#"${_id%%[![:space:]]*}"}"
-                _id="${_id%"${_id##*[![:space:]]}"}"
-                if [ -z "$_id" ] || [ "$_id" = "Identifier" ]; then
-                    continue
-                fi
-                if [ "$_id" = "$_ver" ]; then
-                    _exact="$_id"
-                    break
-                fi
-                case "$_ver" in
-                    *-*)
-                        _pfx="${_ver%%-*}"
-                        _vendor="${_ver#*-}"
-                        case "$_id" in
-                            "${_pfx}-${_vendor}" | "${_pfx}."*"-${_vendor}")
-                                if [ -z "$_primary" ]; then _primary="$_id"; fi
-                                ;;
-                        esac
-                        ;;
-                    *)
-                        case "$_id" in
-                            "${_ver}-tem" | "${_ver}."*"-tem")
-                                if [ -z "$_primary" ]; then _primary="$_id"; fi
-                                ;;
-                            "${_ver}-"* | "${_ver}."*"-"*)
-                                if [ -z "$_fallback" ]; then _fallback="$_id"; fi
-                                ;;
-                        esac
-                        ;;
-                esac
-            done <<EOF
+_install_sdkman_candidate() {
+    _isc_cand=$1
+    _isc_ver=$2
+    nanolayer_exec \
+        --user "$SDKMAN_USER" \
+        --env "SDKMAN_DIR=$SDKMAN_DIR" \
+        -- bash -c '
+            set -e
+            _cand="$1"
+            _ver="$2"
+            # shellcheck disable=SC1091
+            . "$SDKMAN_DIR/bin/sdkman-init.sh"
+            if [ "$_ver" = "latest" ]; then
+                sdk install "$_cand" </dev/null
+                exit 0
+            fi
+            _resolved="$_ver"
+            if [ "$_cand" = "java" ]; then
+                _list_out=$(sdk list java </dev/null || true)
+                _exact=""
+                _primary=""
+                _fallback=""
+                while IFS="|" read -r _ _ _ _ _ _id _; do
+                    _id="${_id#"${_id%%[![:space:]]*}"}"
+                    _id="${_id%"${_id##*[![:space:]]}"}"
+                    if [ -z "$_id" ] || [ "$_id" = "Identifier" ]; then
+                        continue
+                    fi
+                    if [ "$_id" = "$_ver" ]; then
+                        _exact="$_id"
+                        break
+                    fi
+                    case "$_ver" in
+                        *-*)
+                            _pfx="${_ver%%-*}"
+                            _vendor="${_ver#*-}"
+                            case "$_id" in
+                                "${_pfx}-${_vendor}" | "${_pfx}."*"-${_vendor}")
+                                    if [ -z "$_primary" ]; then _primary="$_id"; fi
+                                    ;;
+                            esac
+                            ;;
+                        *)
+                            case "$_id" in
+                                "${_ver}-tem" | "${_ver}."*"-tem")
+                                    if [ -z "$_primary" ]; then _primary="$_id"; fi
+                                    ;;
+                                "${_ver}-"* | "${_ver}."*"-"*)
+                                    if [ -z "$_fallback" ]; then _fallback="$_id"; fi
+                                    ;;
+                            esac
+                            ;;
+                    esac
+                done <<EOF
 $_list_out
 EOF
-            if [ -n "$_exact" ]; then
-                _resolved="$_exact"
-            elif [ -n "$_primary" ]; then
-                _resolved="$_primary"
-            elif [ -n "$_fallback" ]; then
-                _resolved="$_fallback"
+                if [ -n "$_exact" ]; then
+                    _resolved="$_exact"
+                elif [ -n "$_primary" ]; then
+                    _resolved="$_primary"
+                elif [ -n "$_fallback" ]; then
+                    _resolved="$_fallback"
+                fi
             fi
-        fi
-        sdk install "$_cand" "$_resolved" </dev/null
-        sdk default "$_cand" "$_resolved" </dev/null || true
-    ' bash "$CANDIDATE" "$VERSION"; then
-    purge_sdkman_caches
-    exit 1
-fi
+            sdk install "$_cand" "$_resolved" </dev/null
+            sdk default "$_cand" "$_resolved" </dev/null || true
+        ' bash "$_isc_cand" "$_isc_ver"
+}
 
-CANDIDATE_CURRENT="$SDKMAN_DIR/candidates/$CANDIDATE/current"
-if [ -d "$CANDIDATE_CURRENT" ]; then
-    set -- "sdkman-${CANDIDATE}"
-    if [ -d "$CANDIDATE_CURRENT/bin" ]; then
-        set -- "$@" --prepend-path "$CANDIDATE_CURRENT/bin"
+_export_sdkman_candidate_env() {
+    _esc_cand=$1
+    _esc_current="$SDKMAN_DIR/candidates/$_esc_cand/current"
+    if [ ! -d "$_esc_current" ]; then
+        return 0
     fi
-    case "$CANDIDATE" in
+    set -- "sdkman-${_esc_cand}"
+    if [ -d "$_esc_current/bin" ]; then
+        set -- "$@" --prepend-path "$_esc_current/bin"
+    fi
+    case "$_esc_cand" in
         java)
-            set -- "$@" --env "JAVA_HOME=$CANDIDATE_CURRENT"
+            set -- "$@" --env "JAVA_HOME=$_esc_current"
             ;;
         maven)
-            set -- "$@" --env "MAVEN_HOME=$CANDIDATE_CURRENT"
+            set -- "$@" --env "MAVEN_HOME=$_esc_current"
             ;;
         gradle)
-            set -- "$@" --env "GRADLE_HOME=$CANDIDATE_CURRENT"
+            set -- "$@" --env "GRADLE_HOME=$_esc_current"
             ;;
         kotlin)
-            set -- "$@" --env "KOTLIN_HOME=$CANDIDATE_CURRENT"
+            set -- "$@" --env "KOTLIN_HOME=$_esc_current"
+            ;;
+        ant)
+            set -- "$@" --env "ANT_HOME=$_esc_current"
+            ;;
+        sbt)
+            set -- "$@" --env "SBT_HOME=$_esc_current"
+            ;;
+        groovy)
+            set -- "$@" --env "GROOVY_HOME=$_esc_current"
+            ;;
+        grails)
+            set -- "$@" --env "GRAILS_HOME=$_esc_current"
             ;;
     esac
     nanolayer_env_export "$@"
+}
+
+if [ "$CANDIDATE" != "java" ] && [ "$JDK_VERSION" != "none" ]; then
+    if [ "$JDK_VERSION" != "latest" ] \
+        || { ! command -v java >/dev/null 2>&1 && [ ! -x "$SDKMAN_DIR/candidates/java/current/bin/java" ]; }; then
+        if ! _install_sdkman_candidate "java" "$JDK_VERSION"; then
+            purge_sdkman_caches
+            exit 1
+        fi
+    fi
+    _export_sdkman_candidate_env "java"
+fi
+
+if [ -n "$CANDIDATE" ]; then
+    if ! _install_sdkman_candidate "$CANDIDATE" "$VERSION"; then
+        purge_sdkman_caches
+        exit 1
+    fi
+    _export_sdkman_candidate_env "$CANDIDATE"
 fi
 
 purge_sdkman_caches

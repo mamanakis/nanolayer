@@ -1,8 +1,8 @@
 # Updating & Authoring Thin Dev Container Features
 
-Most features in a downstream Dev Container Features repository (such as `grype`, `worktrunk`, `xmrig`, `yamllint`, or `renovate-cli`) are **thin features**: small 13–19 line wrappers that bind a single upstream CLI tool to one of `nanolayer`'s native installers or ecosystem base features.
+Most features in a downstream Dev Container Features repository (such as `grype`, `worktrunk`, `xmrig`, `yamllint`, `renovate-cli`, `maven`, `elixir`, or `netcat`) are **thin features**: small 13–20 line wrappers that bind a single upstream CLI tool to one of `nanolayer`'s native installers or in-repo `:1` ecosystem base features.
 
-This guide explains how to modernize thin features so their `install.sh` scripts stay minimal while inheriting non-root execution (`nanolayer_exec`), login/interactive `PATH` persistence (`nanolayer_env_export`), input validation, and zero-residue cache cleanup from the 15 base starter templates.
+This guide explains how to modernize thin features so their `install.sh` scripts stay minimal while inheriting non-root execution (`nanolayer_exec`), login/interactive `PATH` persistence (`nanolayer_env_export`), input validation, and zero-residue cache cleanup from the 15 base starter templates. For the full repository-wide audit and rollout sequence, see [`docs/features-migration-plan.md`](features-migration-plan.md).
 
 ---
 
@@ -10,8 +10,9 @@ This guide explains how to modernize thin features so their `install.sh` scripts
 
 | Tool Source | Recommended Pattern | `install.sh` Length | Why Choose This Pattern |
 |:---|:---|:---|:---|
-| **GitHub Release binary with `version` option** (`grype`, `worktrunk`, `xmrig`) | **Pattern A — Direct `nanolayer_gh_release`** | ~13 lines | Invokes `nanolayer install gh-release` directly after auto-checking `ca-certificates`. Skips the extra `ghcr.io` OCI pull, runs on bare Alpine `ash` without installing `bash`, and works immediately against `nanolayer >= v1.0.0`. |
-| **Language / runtime ecosystem package** (`yamllint` via `pipx`, `renovate-cli` via `npm`, `ruff` via `uv`, `just` via `cargo`, `shfmt` via `go`, etc.) | **Pattern B — Base-Feature Delegation (`nanolayer_devcontainer_feature ".../<base>:1"`)** | ~18–20 lines | Delegates to the shared `<ecosystem>-package:1` OCI feature using a floating `:1` major tag and forwards extra options (`injections`, `ignoreScripts`, `preferBinstall`, etc.) without local `if` checks. |
+| **GitHub Release binary** (`grype`, `worktrunk`, `xmrig`, plus eligible `asdf`/`homebrew`/`bash-command` tools) | **Pattern A — Direct `nanolayer_gh_release`** | ~13 lines | Invokes `nanolayer install gh-release` directly after auto-checking `ca-certificates`. Skips the extra `ghcr.io` OCI pull, runs on bare Alpine `ash` without installing `bash`, and works immediately against `nanolayer >= v1.0.0`. |
+| **Language / runtime / JVM ecosystem package** (`yamllint` via `pipx`, `renovate-cli` via `npm`, `maven` via `sdkman`, `elixir` via `asdf`, `ruff` via `uv`, `just` via `cargo`, `shfmt` via `go`) | **Pattern B — In-Repo Base-Feature Delegation (`nanolayer_devcontainer_feature ".../<base>:1"`)** | ~18–20 lines | Delegates to the shared in-repo `<ecosystem>-package:1` OCI feature using a floating `:1` major tag and forwards extra options (`jdkVersion`, `injections`, `ignoreScripts`, `extraPackages`, etc.) without local `if` checks. |
+| **OS distro package without Ubuntu PPAs** (`netcat`, `tmux`, `bind-utils`, etc. formerly using `apt-get-packages:1.0.12`) | **Pattern C — Direct `nanolayer_install_pkg`** | ~13 lines | Calls `nanolayer install pkg "pkgA\|pkgB"` directly—skipping the GHCR OCI pull while adding Alpine, RHEL/Fedora, Arch, and openSUSE support with automatic OS cache restoration. |
 | **GitHub Release binary exposing optional `assetRegex` / `prerelease` / `force` / `binLocation` options** | **Pattern B — Base-Feature Delegation (`gh-release:1`)** | ~18–20 lines | Lets `OCIFeatureInstaller` resolve empty `""` passthrough options back to `gh-release`'s defaults without writing `if [ -n ... ]` branches in the thin feature. |
 
 ---
@@ -35,10 +36,10 @@ Expose only the subset of options that make sense for your tool in its `devconta
 | `npm-package:1` | `--option package="<pkg>"` | `version`, `ignoreScripts`, `prefix` |
 | `cargo-package:1` | `--option package="<crate>"` | `version`, `features`, `locked`, `preferBinstall` |
 | `go-package:1` | `--option package="<module>"` | `version`, `stripSymbols`, `cgoEnabled` |
-| `mise-package:1` | `--option tool="<tool>"` | `version` |
-| `asdf-package:1` | `--option plugin="<plugin>"` | `version`, `pluginRepo` |
+| `mise-package:1` | `--option tool="<tool>"` | `version`, `extraPackages` |
+| `asdf-package:1` | `--option plugin="<plugin>"` | `version`, `pluginRepo`, `extraPackages` |
 | `homebrew-package:1` | `--option package="<formula>"` | `version`, `shallowInstall`, `flags` |
-| `sdkman-package:1` | `--option candidate="<cand>"` | `version` |
+| `sdkman-package:1` | `--option candidate="<cand>"` | `version`, `jdkVersion` (`"latest"`, `"21-tem"`, `"none"`) |
 | `pipenv-package:1` | `--option package="<pkg>"` | `version`, `python`, `venvInProject` |
 | `conda-package:1` | `--option package="<pkg>"` | `version`, `channel`, `envName` |
 | `gh-release:1` | `--option repo="<owner/repo>"` + `--option binaryNames="<bins>"` | `version`, `assetRegex`, `releaseTagRegex`, `prerelease`, `force`, `binLocation` |
@@ -47,7 +48,7 @@ Expose only the subset of options that make sense for your tool in its `devconta
 
 ## 3. Before & After Walkthrough (Reference Thin Templates)
 
-Ready-to-compare reference implementations for all five pasted features live under [`docs/templates/thin-features/`](templates/thin-features/):
+Ready-to-compare reference implementations for all eight thin-feature patterns live under [`docs/templates/thin-features/`](templates/thin-features/):
 
 | Thin Feature | Legacy Issues Fixed | Modernized Template Path |
 |:---|:---|:---|
@@ -56,6 +57,9 @@ Ready-to-compare reference implementations for all five pasted features live und
 | **`xmrig`** | Replaced `gh-release:1.0.31` OCI pull and `v0.8.0` pin with direct `nanolayer_gh_release "xmrig/xmrig" "xmrig"` (automatically selecting `linux-static-x64` over `focal-x64` via `LINUX`/`STATIC_TOKEN` preference). | [`docs/templates/thin-features/xmrig/`](templates/thin-features/xmrig/) |
 | **`yamllint`** | Fixed copy-pasted `isort` description in `devcontainer-feature.json`, replaced pinned `pipx-package:1.1.17` with floating `pipx-package:1`, and added zero-`if` passthrough for `injections`, `includeDeps`, and `interpreter`. | [`docs/templates/thin-features/yamllint/`](templates/thin-features/yamllint/) |
 | **`renovate-cli`** | Replaced pinned `npm-package:1.1.4` with floating `npm-package:1`, added `common-utils` to `installsAfter`, and added zero-`if` passthrough for `ignoreScripts`. | [`docs/templates/thin-features/renovate-cli/`](templates/thin-features/renovate-cli/) |
+| **`maven`** | Collapsed the 3-feature JVM chain (`devcontainers/features/java:1.2.1` + third-party `ebaskoro/devcontainer-features/sdkman:1.0.0` + `bash-command:1.0.6`) into a single in-repo `sdkman-package:1` call with `jdkVersion` (`"latest"`, `"21-tem"`, `"none"`). | [`docs/templates/thin-features/maven/`](templates/thin-features/maven/) |
+| **`elixir`** | Replaced pinned `asdf-package:1.1.5` with floating in-repo `asdf-package:1` (standalone Go `asdf >= 0.16`) and optional cross-distro `extraPackages` passthrough. | [`docs/templates/thin-features/elixir/`](templates/thin-features/elixir/) |
+| **`netcat`** | Replaced Debian-only `apt-get-packages:1.0.12` OCI pull with 13-line direct `nanolayer_install_pkg "netcat-openbsd\|nmap-ncat\|openbsd-netcat"` for multi-distro support. | [`docs/templates/thin-features/netcat/`](templates/thin-features/netcat/) |
 
 ### Pattern A Example (`worktrunk/install.sh` — Direct `nanolayer_gh_release`)
 
@@ -101,6 +105,48 @@ nanolayer_devcontainer_feature \
     --option interpreter="${INTERPRETER:-}"
 ```
 
+### Pattern B (JVM / SDKMAN) Example (`maven/install.sh` — Replaces `java` + `ebaskoro/sdkman` + `bash-command`)
+
+```sh
+#!/bin/sh
+# shellcheck shell=sh
+set -eu
+
+SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
+# shellcheck source=./library_scripts.sh
+. "$SCRIPT_DIR/library_scripts.sh"
+
+require_root
+
+nanolayer_location=""
+ensure_nanolayer nanolayer_location "v1.0.0"
+
+nanolayer_devcontainer_feature \
+    "ghcr.io/mamanakis/devcontainers-features/sdkman-package:1" \
+    --option candidate="maven" \
+    --option version="${VERSION:-}" \
+    --option jdkVersion="${JDKVERSION:-latest}"
+```
+
+### Pattern C Example (`netcat/install.sh` — Direct Cross-Distro `nanolayer_install_pkg`)
+
+```sh
+#!/bin/sh
+# shellcheck shell=sh
+set -eu
+
+SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
+# shellcheck source=./library_scripts.sh
+. "$SCRIPT_DIR/library_scripts.sh"
+
+require_root
+
+nanolayer_location=""
+ensure_nanolayer nanolayer_location "v1.0.0"
+
+nanolayer_install_pkg "netcat-openbsd|nmap-ncat|openbsd-netcat"
+```
+
 ---
 
 ## 4. Step-by-Step Checklist for Updating Thin Features
@@ -127,7 +173,7 @@ nanolayer_devcontainer_feature \
   - **Before Wave 0 base features are republished**: `:1` resolves to your existing `1.x` base feature on GHCR (`pipx-package:1.1.17`, `npm-package:1.1.4`), so tests still succeed (though the legacy `library_scripts.sh` inside `1.1.17` will download a temporary `v0.8.0` binary because it used exact `==` version matching).
   - **After Wave 0 base features (`pipx-package`, `npm-package`, `gh-release`, etc.) are republished with the new starter templates**: `:1` automatically upgrades every thin feature to reuse `NANOLAYER_CLI_LOCATION` (single binary download), run non-root via `nanolayer_exec`, and leave zero pip/npm/wheel caches behind.
 
-### Comparing & Testing the 5 Generated Thin Templates
+### Comparing & Testing the 8 Generated Thin Templates
 
 1. **Diff against your downstream repository**:
    ```sh
@@ -136,6 +182,9 @@ nanolayer_devcontainer_feature \
    diff -u ../devcontainers-features/src/xmrig docs/templates/thin-features/xmrig
    diff -u ../devcontainers-features/src/yamllint docs/templates/thin-features/yamllint
    diff -u ../devcontainers-features/src/renovate-cli docs/templates/thin-features/renovate-cli
+   diff -u ../devcontainers-features/src/maven docs/templates/thin-features/maven
+   diff -u ../devcontainers-features/src/elixir docs/templates/thin-features/elixir
+   diff -u ../devcontainers-features/src/netcat docs/templates/thin-features/netcat
    ```
 2. **Probe `gh-release` asset resolution rootlessly (no Docker or root needed)**:
    ```sh

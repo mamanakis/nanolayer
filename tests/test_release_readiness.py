@@ -88,7 +88,7 @@ def test_shell_scripts_preserve_lf_and_clean_tag_guards() -> None:
         (REPO_ROOT / "docs" / "templates" / "thin-features").glob("*/*.sh")
     )
     assert len(template_scripts) >= 30
-    assert len(thin_scripts) >= 10
+    assert len(thin_scripts) >= 16
     for script_path in (
         REPO_ROOT / "scripts" / "build_binary.sh",
         REPO_ROOT / ".devcontainer" / "setup.sh",
@@ -604,13 +604,30 @@ def test_devcontainer_feature_template_is_valid_and_synced(
     assert "nanolayer_env_export" in brew_install_text
     assert "HOMEBREW_NO_AUTO_UPDATE=1" in brew_install_text
 
+    sdkman_json = json.loads(
+        (
+            templates_root
+            / "devcontainer-feature-sdkman-package"
+            / "devcontainer-feature.json"
+        ).read_text(encoding="utf-8")
+    )
+    assert "jdkVersion" in sdkman_json["options"]
+    sdkman_install_text = (
+        templates_root / "devcontainer-feature-sdkman-package" / "install.sh"
+    ).read_text(encoding="utf-8")
+    assert "JDK_VERSION" in sdkman_install_text
+
     assert (REPO_ROOT / "docs" / "thin-features.md").is_file()
+    assert (REPO_ROOT / "docs" / "features-migration-plan.md").is_file()
     expected_thin_templates = (
         ("grype", "version", "nanolayer_gh_release"),
         ("worktrunk", "version", "nanolayer_gh_release"),
         ("xmrig", "version", "nanolayer_gh_release"),
         ("yamllint", "injections", "nanolayer_devcontainer_feature"),
         ("renovate-cli", "ignoreScripts", "nanolayer_devcontainer_feature"),
+        ("maven", "jdkVersion", "sdkman-package:1"),
+        ("elixir", "extraPackages", "asdf-package:1"),
+        ("netcat", "version", "nanolayer_install_pkg"),
     )
     for thin_id, required_opt, install_marker in expected_thin_templates:
         thin_dir = templates_root / "thin-features" / thin_id

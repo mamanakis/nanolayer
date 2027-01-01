@@ -33,7 +33,8 @@ Load the matching skill under `.agents/skills/` before starting specialized work
 | `tests/` | 4-tier pytest suite (`helpers.py` `@devcontainers/cli` harness, `test_release_readiness.py`, `test_packaging.py`, `test_binary_smoke.py`, unit & integration tests). |
 | `docs/architecture.md` | Deep-dive reference on internal architecture, resolver pipelines, and CI workflows. |
 | `docs/downstream-migration-guide.md` | Copy-ready migration playbook and agent prompt for refactoring downstream Dev Container Feature repositories. |
-| `docs/thin-features.md` | Playbook for updating single-tool thin features (`nanolayer_gh_release` & `:1` ecosystem passthrough), paired with `docs/templates/thin-features/`. |
+| `docs/features-migration-plan.md` | Downstream `ghcr.io/` inventory analysis and Wave 0–3 plan migrating thin features to native `gh-release`/`pkg` and in-repo `:1` base features. |
+| `docs/thin-features.md` | Playbook for updating single-tool thin features (`nanolayer_gh_release`, `nanolayer_install_pkg`, & `:1` ecosystem passthrough), paired with `docs/templates/thin-features/`. |
 
 ---
 

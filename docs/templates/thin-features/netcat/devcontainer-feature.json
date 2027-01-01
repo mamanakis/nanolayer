@@ -1,0 +1,20 @@
+{
+    "id": "netcat",
+    "version": "1.1.0",
+    "name": "netcat (via OS Package Manager)",
+    "documentationURL": "https://github.com/mamanakis/devcontainers-features/tree/main/src/netcat",
+    "description": "Netcat is a networking utility for reading from and writing to network connections using TCP or UDP.",
+    "options": {
+        "version": {
+            "default": "latest",
+            "description": "Select the version to install (uses the distribution repository version).",
+            "proposals": [
+                "latest"
+            ],
+            "type": "string"
+        }
+    },
+    "installsAfter": [
+        "ghcr.io/devcontainers/features/common-utils"
+    ]
+}

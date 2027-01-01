@@ -26,6 +26,17 @@
             "default": "latest",
             "description": "Candidate version identifier passed to 'sdk install <candidate> <version>', 'latest' for SDKMAN!'s default stable release, or a prefix/vendor selector such as '21-tem'."
         },
+        "jdkVersion": {
+            "type": "string",
+            "proposals": [
+                "none",
+                "latest",
+                "21-tem",
+                "17-tem"
+            ],
+            "default": "none",
+            "description": "Optional JDK version to provision via SDKMAN! before installing non-Java candidates ('none' to skip, 'latest' to install SDKMAN!'s default JDK when 'java' is absent, or a selector such as '21-tem')."
+        },
         "sdkmanDir": {
             "type": "string",
             "default": "/usr/local/sdkman",
