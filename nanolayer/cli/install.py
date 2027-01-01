@@ -1,6 +1,6 @@
 import json
 import logging
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, TypedDict
 
 import typer
 
@@ -76,7 +76,11 @@ def install_devcontainer_feature(
     )
 
 
-def _ephemeral_kwarg(ephemeral: Optional[str]) -> dict[str, list[str]]:
+class _EphemeralKwargs(TypedDict, total=False):
+    ephemeral: list[str]
+
+
+def _ephemeral_kwarg(ephemeral: Optional[str]) -> _EphemeralKwargs:
     if not ephemeral:
         return {}
     return {"ephemeral": ephemeral.split(",")}
