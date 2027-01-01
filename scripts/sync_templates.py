@@ -21,11 +21,18 @@ def _iter_template_dirs(repo_root: Path) -> list[Path]:
     templates_root = repo_root / "docs" / "templates"
     if not templates_root.is_dir():
         return []
-    return sorted(
+    base_dirs = [
         path
         for path in templates_root.glob("devcontainer-feature-*")
         if path.is_dir()
+    ]
+    thin_root = templates_root / "thin-features"
+    thin_dirs = (
+        [path for path in thin_root.iterdir() if path.is_dir()]
+        if thin_root.is_dir()
+        else []
     )
+    return sorted([*base_dirs, *thin_dirs])
 
 
 def sync_templates(*, repo_root: Path = DEFAULT_REPO_ROOT, check: bool = False) -> list[str]:

@@ -753,3 +753,34 @@ nanolayer_install_pkg() {
         "$__NANOLAYER_ACTIVE_BIN" install pkg "$_nl_pkgs"
     fi
 }
+
+# Ensure system TLS root certificates exist on minimal base images before HTTPS calls.
+ensure_ca_certificates() {
+    if [ ! -f /etc/ssl/certs/ca-certificates.crt ] \
+        && [ ! -f /etc/pki/tls/certs/ca-bundle.crt ] \
+        && [ ! -f /etc/ssl/cert.pem ]; then
+        nanolayer_install_pkg "ca-certificates" || return 1
+    fi
+}
+
+# Wrapper for 'nanolayer install gh-release <repo> <binary_names> [flags...]'.
+nanolayer_gh_release() {
+    if [ -z "${1:-}" ] || [ -z "${2:-}" ]; then
+        echo "nanolayer_gh_release requires <repo> <binary_names> [flags...]" >&2
+        return 1
+    fi
+    _ensure_active_nanolayer || return 1
+    ensure_ca_certificates || return 1
+    "$__NANOLAYER_ACTIVE_BIN" install gh-release "$@"
+}
+
+# Wrapper for 'nanolayer install devcontainer-feature <feature_ref> [--option k=v ...]'.
+nanolayer_devcontainer_feature() {
+    if [ -z "${1:-}" ]; then
+        echo "nanolayer_devcontainer_feature requires <feature_ref> [--option k=v ...]" >&2
+        return 1
+    fi
+    _ensure_active_nanolayer || return 1
+    ensure_ca_certificates || return 1
+    "$__NANOLAYER_ACTIVE_BIN" install devcontainer-feature "$@"
+}

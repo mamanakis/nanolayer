@@ -84,11 +84,16 @@ def test_shell_scripts_preserve_lf_and_clean_tag_guards() -> None:
     template_scripts = sorted(
         (REPO_ROOT / "docs" / "templates").glob("devcontainer-feature-*/*.sh")
     )
+    thin_scripts = sorted(
+        (REPO_ROOT / "docs" / "templates" / "thin-features").glob("*/*.sh")
+    )
     assert len(template_scripts) >= 30
+    assert len(thin_scripts) >= 10
     for script_path in (
         REPO_ROOT / "scripts" / "build_binary.sh",
         REPO_ROOT / ".devcontainer" / "setup.sh",
         *template_scripts,
+        *thin_scripts,
     ):
         rel_path = script_path.relative_to(REPO_ROOT).as_posix()
         script_bytes = script_path.read_bytes()
@@ -598,3 +603,33 @@ def test_devcontainer_feature_template_is_valid_and_synced(
     assert "nanolayer_exec" in brew_install_text
     assert "nanolayer_env_export" in brew_install_text
     assert "HOMEBREW_NO_AUTO_UPDATE=1" in brew_install_text
+
+    assert (REPO_ROOT / "docs" / "thin-features.md").is_file()
+    expected_thin_templates = (
+        ("grype", "version", "nanolayer_gh_release"),
+        ("worktrunk", "version", "nanolayer_gh_release"),
+        ("xmrig", "version", "nanolayer_gh_release"),
+        ("yamllint", "injections", "nanolayer_devcontainer_feature"),
+        ("renovate-cli", "ignoreScripts", "nanolayer_devcontainer_feature"),
+    )
+    for thin_id, required_opt, install_marker in expected_thin_templates:
+        thin_dir = templates_root / "thin-features" / thin_id
+        feature_json_path = thin_dir / "devcontainer-feature.json"
+        install_sh_path = thin_dir / "install.sh"
+        lib_sh_path = thin_dir / "library_scripts.sh"
+        readme_path = thin_dir / "README.md"
+
+        for path in (feature_json_path, install_sh_path, lib_sh_path, readme_path):
+            assert path.is_file(), f"Missing thin template file: {path}"
+
+        payload = json.loads(feature_json_path.read_text(encoding="utf-8"))
+        with caplog.at_level(logging.WARNING):
+            feature_meta = Feature.model_validate(payload)
+        assert caplog.records == []
+        assert feature_meta.id == thin_id
+        assert feature_meta.options is not None and required_opt in feature_meta.options
+        assert lib_sh_path.read_bytes() == canonical_lib_bytes
+
+        install_text = install_sh_path.read_text(encoding="utf-8")
+        assert "ensure_nanolayer" in install_text
+        assert install_marker in install_text

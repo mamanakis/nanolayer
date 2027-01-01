@@ -51,6 +51,11 @@ TEMPLATE_LIB_SCRIPT_REL_PATHS = (
     Path("docs/templates/devcontainer-feature-cargo-package/library_scripts.sh"),
     Path("docs/templates/devcontainer-feature-go-package/library_scripts.sh"),
     Path("docs/templates/devcontainer-feature-conda-package/library_scripts.sh"),
+    Path("docs/templates/thin-features/grype/library_scripts.sh"),
+    Path("docs/templates/thin-features/renovate-cli/library_scripts.sh"),
+    Path("docs/templates/thin-features/worktrunk/library_scripts.sh"),
+    Path("docs/templates/thin-features/xmrig/library_scripts.sh"),
+    Path("docs/templates/thin-features/yamllint/library_scripts.sh"),
 )
 
 LINEAGE_START_MARKER = "<!-- nanolayer:lineage:start -->"
