@@ -44,7 +44,7 @@ def test_is_suse_like(
                 'PYTHONPATH="$NL_PYTHONPATH" python3 -m nanolayer install pkg which --no-clean-cache && '
                 "which jq"
             ),
-            "opensuse/leap:15.6",
+            "opensuse/leap:16.1",
             0,
             "linux/amd64",
             id="opensuse-leap-15.6-amd64",
