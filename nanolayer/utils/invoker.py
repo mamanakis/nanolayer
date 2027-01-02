@@ -8,7 +8,18 @@ import sys
 import threading
 import time
 from collections import deque
-from typing import IO
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import IO, Any
+
+from nanolayer.utils.linux_information_desk import LinuxInformationDesk
+from nanolayer.utils.user import (
+    UserIdentity,
+    apply_user_environment,
+    current_effective_uid,
+    get_supplementary_gids,
+    resolve_target_user,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -65,9 +76,45 @@ class Invoker:
 
     @staticmethod
     def check_root_privileges() -> None:
-        # credit: https://stackoverflow.com/a/69134255/5922329
-        if not os.environ.get("SUDO_UID") and os.geteuid() != 0:
+        if not LinuxInformationDesk.has_root_privileges():
             raise PermissionError("You need to run this script with sudo or as root.")
+
+    @staticmethod
+    def _prepare_privilege_kwargs(
+        env: dict[str, str],
+        *,
+        user: str | int | UserIdentity | None = None,
+        provision_user: str | None = None,
+        require_root: bool = True,
+    ) -> tuple[UserIdentity | None, dict[str, Any]]:
+        if user is None:
+            if require_root:
+                Invoker.check_root_privileges()
+            return None, {}
+
+        identity = (
+            user
+            if isinstance(user, UserIdentity)
+            else resolve_target_user(user, provision_user=provision_user)
+        )
+        apply_user_environment(env, identity)
+
+        euid = current_effective_uid()
+        if euid is None or euid == identity.uid:
+            return identity, {}
+
+        if euid != 0:
+            raise PermissionError(
+                f"Root privileges are required to switch from UID {euid} "
+                f"to user {identity.name!r} (UID {identity.uid})."
+            )
+
+        popen_kwargs: dict[str, Any] = {
+            "user": identity.uid,
+            "group": identity.gid,
+            "extra_groups": get_supplementary_gids(identity),
+        }
+        return identity, popen_kwargs
 
     @staticmethod
     def invoke(
@@ -76,16 +123,27 @@ class Invoker:
         exception_class: type["Invoker.InvokerException"] = InvokerException,
         clean_history: bool = True,
         envs: dict[str, str] | None = None,
+        *,
+        require_root: bool = True,
+        user: str | int | UserIdentity | None = None,
+        provision_user: str | None = None,
+        cwd: str | os.PathLike[str] | None = None,
     ) -> int:
-        Invoker.check_root_privileges()
-
         env = os.environ.copy()
+        _, proc_kwargs = Invoker._prepare_privilege_kwargs(
+            env,
+            user=user,
+            provision_user=provision_user,
+            require_root=require_root,
+        )
         if envs is not None:
             env.update(envs)
         if clean_history:
             env["HISTFILE"] = "/dev/null"
 
         env.setdefault("DEBIAN_FRONTEND", "noninteractive")
+        if cwd is not None:
+            proc_kwargs["cwd"] = str(cwd)
 
         shell = shutil.which("bash") or "/bin/sh"
 
@@ -98,6 +156,7 @@ class Invoker:
                 executable=shell,
                 env=env,
                 check=False,
+                **proc_kwargs,
             )
             returncode = result.returncode
             raw_stderr = getattr(result, "stderr", None)
@@ -123,6 +182,7 @@ class Invoker:
                 executable=shell,
                 env=env,
                 stderr=subprocess.PIPE,
+                **proc_kwargs,
             )
             assert proc.stderr is not None
             reader = threading.Thread(
@@ -155,6 +215,111 @@ class Invoker:
             raise exc
 
         return returncode
+
+    @classmethod
+    def invoke_argv(
+        cls,
+        args: Sequence[str],
+        *,
+        user: str | int | UserIdentity | None = None,
+        provision_user: str | None = None,
+        require_root: bool = False,
+        envs: Mapping[str, str] | None = None,
+        prepend_paths: Sequence[str] | None = None,
+        cwd: str | os.PathLike[str] | None = None,
+        load_profile: bool = True,
+        system_profile_dir: str | os.PathLike[str] = "/etc/profile.d",
+        raise_on_failure: bool = True,
+    ) -> int:
+        if not args:
+            raise ValueError("command arguments cannot be empty")
+
+        from nanolayer.utils.shell_rc import ShellProfileManager
+
+        env = os.environ.copy()
+        identity, proc_kwargs = cls._prepare_privilege_kwargs(
+            env,
+            user=user,
+            provision_user=provision_user,
+            require_root=require_root,
+        )
+        env["HISTFILE"] = "/dev/null"
+        env.setdefault("DEBIAN_FRONTEND", "noninteractive")
+
+        cleaned_prepend = [p.strip() for p in (prepend_paths or ()) if p.strip()]
+        if cleaned_prepend:
+            existing_path = env.get("PATH", "")
+            joined_prepend = os.pathsep.join(cleaned_prepend)
+            env["PATH"] = (
+                f"{joined_prepend}{os.pathsep}{existing_path}"
+                if existing_path
+                else joined_prepend
+            )
+
+        explicit_envs = dict(envs) if envs is not None else {}
+        for k in explicit_envs:
+            ShellProfileManager.validate_env_name(k)
+        env.update(explicit_envs)
+
+        if cwd is not None:
+            proc_kwargs["cwd"] = str(cwd)
+
+        profile_scripts = (
+            ShellProfileManager.list_profile_scripts(
+                system_profile_dir=system_profile_dir,
+                user_home=identity.home if identity is not None else None,
+            )
+            if load_profile and sys.platform != "win32"
+            else []
+        )
+
+        exec_argv: list[str]
+        if profile_scripts:
+            sh_bin = shutil.which("sh") or "/bin/sh"
+            override_lines: list[str] = []
+            for idx, p_entry in enumerate(reversed(cleaned_prepend)):
+                key_var = f"_NL_PREPEND_PATH_{idx}"
+                env[key_var] = p_entry
+                override_lines.append(
+                    f'export PATH="${{{key_var}}}${{PATH:+:${{PATH}}}}"; unset {key_var}'
+                )
+            for idx, (env_k, env_v) in enumerate(explicit_envs.items()):
+                val_var = f"_NL_OVR_VAL_{idx}"
+                env[val_var] = env_v
+                override_lines.append(
+                    f'export {env_k}="${{{val_var}}}"; unset {val_var}'
+                )
+            for idx, script_path in enumerate(profile_scripts):
+                src_var = f"_NL_SRC_FILE_{idx}"
+                env[src_var] = str(Path(script_path))
+            source_lines = [
+                f'if [ -r "${{_NL_SRC_FILE_{idx}}}" ]; then . "${{_NL_SRC_FILE_{idx}}}"; fi; '
+                f"unset _NL_SRC_FILE_{idx}"
+                for idx in range(len(profile_scripts))
+            ]
+            wrapper_script = "; ".join([*source_lines, *override_lines, 'exec "$@"'])
+            exec_argv = [sh_bin, "-c", wrapper_script, "nanolayer-exec", *args]
+        else:
+            resolved_bin = shutil.which(args[0], path=env.get("PATH"))
+            if resolved_bin is None and os.path.sep not in args[0]:
+                raise FileNotFoundError(
+                    f"Executable {args[0]!r} was not found in PATH."
+                )
+            exec_argv = [resolved_bin or args[0], *args[1:]]
+
+        completed = subprocess.run(
+            exec_argv,
+            shell=False,
+            env=env,
+            check=False,
+            **proc_kwargs,
+        )
+        if raise_on_failure and completed.returncode != 0:
+            raise cls.InvokerException(
+                command=" ".join(args),
+                error=f"Return Code: {completed.returncode}",
+            )
+        return completed.returncode
 
     TRANSIENT_STDERR_REGEX = re.compile(
         r"(?i)(?:temporary error"

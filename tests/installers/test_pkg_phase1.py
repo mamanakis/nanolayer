@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pytest
+from apt_test_state import FakeAptState
 
 import nanolayer.installers.apt_common as apt_common_mod
 import nanolayer.installers.dnf.dnf_installer as dnf_mod
@@ -55,6 +56,10 @@ def test_apt_get_resolves_fallback_candidates_and_purges_ephemeral(
     )
 
     invoked: list[str] = []
+    state = FakeAptState()
+    state.installed.update({"make", "old-orphan"})
+    state.auto_removable.add("old-orphan")
+    monkeypatch.setattr(apt_common_mod, "_apt_output", state.output)
 
     def _fake_invoke(
         command: str, raise_on_failure: bool = True, **kwargs: object
@@ -64,10 +69,10 @@ def test_apt_get_resolves_fallback_candidates_and_purges_ephemeral(
             return 100
         if command == "apt-get -s install netcat-openbsd":
             return 0
-        if command == "dpkg -s gcc":
-            return 1  # missing -> should be installed & purged
-        if command == "dpkg -s make":
-            return 0  # pre-existing -> must NOT be purged
+        state.observe_success(command)
+        if command.endswith("--mark-auto gcc"):
+            state.installed.update({"lib-temp", "lib-needed"})
+            state.auto_removable.add("lib-temp")
         return 0
 
     monkeypatch.setattr(Invoker, "invoke", staticmethod(_fake_invoke))
@@ -77,10 +82,11 @@ def test_apt_get_resolves_fallback_candidates_and_purges_ephemeral(
         ephemeral=["gcc", "make"],
     )
 
-    assert "apt-get install -y --no-install-recommends gcc" in invoked
+    assert "apt-get install -y --no-install-recommends --mark-auto gcc" in invoked
     assert "apt-get install -y --no-install-recommends netcat-openbsd" in invoked
-    assert "apt-get -y purge gcc --auto-remove" in invoked
-    assert not any("purge make" in cmd for cmd in invoked)
+    assert "apt-get -y -o APT::Get::AutomaticRemove=false purge gcc lib-temp" in invoked
+    assert state.installed == {"make", "old-orphan", "lib-needed"}
+    assert not any("autoremove" in cmd or "--auto-remove" in cmd for cmd in invoked)
 
 
 def test_apk_fallback_candidate_failure_raises_clear_error(

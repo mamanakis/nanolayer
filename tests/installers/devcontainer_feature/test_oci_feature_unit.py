@@ -103,6 +103,7 @@ def test_oci_feature_download_validates_target_and_single_layer(
             lambda _ref: {
                 "layers": [
                     {
+                        "digest": "sha256:feat",
                         "annotations": {
                             OCIFeature.DEVCONTAINER_FILE_NAME_ANNOTATION: "devcontainer-feature-demo.tgz"
                         }
@@ -113,10 +114,12 @@ def test_oci_feature_download_validates_target_and_single_layer(
     )
 
     def fake_download_layer(
-        oci_input: str, layer_num: int, output_file: str | Path
+        oci_input: str, layer_num: int, output_file: str | Path, *,
+        layer_digest: str | None = None,
     ) -> None:
         captured["oci_input"] = oci_input
         captured["layer_num"] = layer_num
+        captured["layer_digest"] = layer_digest
         captured["output_file"] = Path(output_file)
 
     monkeypatch.setattr(
@@ -129,6 +132,7 @@ def test_oci_feature_download_validates_target_and_single_layer(
     assert captured == {
         "oci_input": "ghcr.io/example/feature:1",
         "layer_num": 0,
+        "layer_digest": "sha256:feat",
         "output_file": out_dir / "devcontainer-feature-demo.tgz",
     }
 
@@ -152,7 +156,7 @@ def test_resolve_remote_user_precedence_and_fallbacks(
                 raise KeyError(uid)
             return users_by_uid[uid]
 
-    monkeypatch.setattr(installer_mod, "pwd", FakePwd)
+    monkeypatch.setattr(installer_mod, "pwd", FakePwd, raising=False)
 
     users_by_name["custom"] = SimpleNamespace(pw_name="custom", pw_dir="/home/custom")
     users_by_name["node"] = SimpleNamespace(pw_name="node", pw_dir="/home/node")
@@ -197,6 +201,7 @@ def test_install_mapping_envs_secret_token_profile_and_entrypoint(
                 pw_name="vscode", pw_dir="/home/vscode"
             )
         ),
+        raising=False,
     )
     monkeypatch.setenv("GITHUB_TOKEN", "ghs_secret_token_value")
     monkeypatch.setenv(ENV_VERBOSE, "1")

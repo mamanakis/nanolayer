@@ -1,0 +1,57 @@
+{
+    "id": "aptitude-packages",
+    "version": "1.0.0",
+    "name": "Aptitude Packages (Noninteractive, via nanolayer)",
+    "documentationURL": "https://github.com/mamanakis/nanolayer/tree/main/docs/templates/devcontainer-feature-aptitude-packages",
+    "description": "Installs Debian and Ubuntu packages via noninteractive 'aptitude' dependency resolution in a single clean layer, suppressing conffile/debconf prompts and purging temporary aptitude helpers.",
+    "options": {
+        "packages": {
+            "type": "string",
+            "proposals": [
+                "curl,ca-certificates",
+                "jq",
+                "build-essential"
+            ],
+            "default": "",
+            "description": "Comma-separated list of packages to install with aptitude (supports 'pkgA|pkgB' fallback candidates)."
+        },
+        "ephemeral": {
+            "type": "string",
+            "default": "",
+            "description": "Optional comma-separated temporary packages to purge during cleanup (supports 'pkgA|pkgB' fallbacks)."
+        },
+        "ppas": {
+            "type": "string",
+            "default": "",
+            "description": "Optional comma-separated Ubuntu PPAs to add prior to installation."
+        },
+        "forcePpasOnNonUbuntu": {
+            "type": "boolean",
+            "default": false,
+            "description": "Allow adding PPAs on non-Ubuntu Debian derivatives."
+        },
+        "cleanPpas": {
+            "type": "boolean",
+            "default": true,
+            "description": "Remove added PPAs after installation completes."
+        },
+        "cleanCache": {
+            "type": "boolean",
+            "default": true,
+            "description": "Clean downloaded package archives during cleanup."
+        },
+        "preserveAptList": {
+            "type": "boolean",
+            "default": true,
+            "description": "Snapshot and restore /var/lib/apt/lists to its pre-run state."
+        },
+        "keepAptitude": {
+            "type": "boolean",
+            "default": false,
+            "description": "Keep the 'aptitude' binary installed when it was absent from the base image (purged by default)."
+        }
+    },
+    "installsAfter": [
+        "ghcr.io/devcontainers/features/common-utils"
+    ]
+}

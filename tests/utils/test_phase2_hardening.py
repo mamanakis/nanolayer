@@ -481,7 +481,8 @@ def test_oci_registry_extract_layer_fallback_without_tar_filter(
         tf.addfile(script_info, io.BytesIO(install_bytes))
 
     def _fake_download_layer(
-        oci_input: str, layer_num: int, output_file: str | Path
+        oci_input: str, layer_num: int, output_file: str | Path, *,
+        layer_digest: str | None = None,
     ) -> None:
         del oci_input, layer_num
         Path(output_file).write_bytes(valid_tgz.read_bytes())

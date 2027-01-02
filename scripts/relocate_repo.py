@@ -32,6 +32,34 @@ ROOT_DOC_REL_PATHS = (
 ISSUE_CONFIG_REL_PATH = Path(".github/ISSUE_TEMPLATE/config.yml")
 CLI_SKILL_REL_PATH = Path(".agents/skills/use-nanolayer-cli/SKILL.md")
 ARCHITECTURE_DOC_REL_PATH = Path("docs/architecture.md")
+TEMPLATE_LIB_SCRIPT_REL_PATH = Path(
+    "docs/templates/devcontainer-feature-gh-release/library_scripts.sh"
+)
+TEMPLATE_LIB_SCRIPT_REL_PATHS = (
+    TEMPLATE_LIB_SCRIPT_REL_PATH,
+    Path("docs/templates/devcontainer-feature-apt-packages/library_scripts.sh"),
+    Path("docs/templates/devcontainer-feature-apt-get-packages/library_scripts.sh"),
+    Path("docs/templates/devcontainer-feature-aptitude-packages/library_scripts.sh"),
+    Path("docs/templates/devcontainer-feature-homebrew-package/library_scripts.sh"),
+    Path("docs/templates/devcontainer-feature-npm-package/library_scripts.sh"),
+    Path("docs/templates/devcontainer-feature-pipx-package/library_scripts.sh"),
+    Path("docs/templates/devcontainer-feature-pipenv-package/library_scripts.sh"),
+    Path("docs/templates/devcontainer-feature-asdf-package/library_scripts.sh"),
+    Path("docs/templates/devcontainer-feature-sdkman-package/library_scripts.sh"),
+    Path("docs/templates/devcontainer-feature-uv-package/library_scripts.sh"),
+    Path("docs/templates/devcontainer-feature-mise-package/library_scripts.sh"),
+    Path("docs/templates/devcontainer-feature-cargo-package/library_scripts.sh"),
+    Path("docs/templates/devcontainer-feature-go-package/library_scripts.sh"),
+    Path("docs/templates/devcontainer-feature-conda-package/library_scripts.sh"),
+    Path("docs/templates/thin-features/elixir/library_scripts.sh"),
+    Path("docs/templates/thin-features/grype/library_scripts.sh"),
+    Path("docs/templates/thin-features/maven/library_scripts.sh"),
+    Path("docs/templates/thin-features/netcat/library_scripts.sh"),
+    Path("docs/templates/thin-features/renovate-cli/library_scripts.sh"),
+    Path("docs/templates/thin-features/worktrunk/library_scripts.sh"),
+    Path("docs/templates/thin-features/xmrig/library_scripts.sh"),
+    Path("docs/templates/thin-features/yamllint/library_scripts.sh"),
+)
 
 LINEAGE_START_MARKER = "<!-- nanolayer:lineage:start -->"
 LINEAGE_END_MARKER = "<!-- nanolayer:lineage:end -->"
@@ -490,6 +518,16 @@ def check_repository_lineage(*, repo_root: Path = DEFAULT_REPO_ROOT) -> tuple[st
             errors.append(
                 f"{doc_rel_path.as_posix()}: missing `{own_repo}` reference"
             )
+
+    for rel_lib_path in TEMPLATE_LIB_SCRIPT_REL_PATHS:
+        template_lib_path = root / rel_lib_path
+        if template_lib_path.is_file():
+            lib_text = template_lib_path.read_text(encoding="utf-8")
+            if f"NANOLAYER_REPO:-{own_repo}" not in lib_text:
+                errors.append(
+                    f"{rel_lib_path.as_posix()}: missing default "
+                    f"NANOLAYER_REPO:-{own_repo} fallback"
+                )
 
     excluded = {
         version_path.resolve(),

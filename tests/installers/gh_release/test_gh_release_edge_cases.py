@@ -1,3 +1,4 @@
+import gzip
 import hashlib
 import io
 import os
@@ -256,3 +257,50 @@ def test_gh_release_streams_asset_chunks_and_cleans_partial_file_on_error(
             "https://objects.githubusercontent.com/b", broken_target
         )
     assert not broken_target.exists()
+
+
+@pytest.mark.parametrize("corrupt", [False, True])
+def test_compressed_release_upgrade_is_atomic(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, corrupt: bool
+) -> None:
+    if os.name == "nt":
+        pytest.skip("POSIX executable permissions are required")
+    monkeypatch.setattr("platform.system", lambda: "Linux")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    binary = bin_dir / "tool"
+    binary.write_bytes(b"previous executable")
+    binary.chmod(0o700)
+    new_contents = b"replacement executable" * 4000
+    gz = bytearray(gzip.compress(new_contents))
+    if corrupt:
+        gz[-8] ^= 1  # Bad CRC; the stream can fail after bytes have been written.
+
+    monkeypatch.setattr(
+        GHReleaseInstaller, "_resolve_release_and_asset",
+        lambda **kwargs: ("v2", SimpleNamespace(
+            name="tool.gz", browser_download_url="https://example.invalid/tool.gz", digest=None
+        )),
+    )
+
+    def download(*, url: str, target: Path) -> None:
+        target.write_bytes(gz)
+
+    monkeypatch.setattr(GHReleaseInstaller, "_download_asset", download)
+
+    def upgrade() -> None:
+        GHReleaseInstaller.install(
+            "example/tool", ["tool"], bin_location=bin_dir,
+            lib_location=tmp_path / "lib", force=True,
+        )
+
+    if corrupt:
+        with pytest.raises(gzip.BadGzipFile):
+            upgrade()
+        assert binary.read_bytes() == b"previous executable"
+        assert binary.stat().st_mode & 0o777 == 0o700
+    else:
+        upgrade()
+        assert binary.read_bytes() == new_contents
+        assert binary.stat().st_mode & 0o777 == 0o755
+    assert list(bin_dir.iterdir()) == [binary]

@@ -1,0 +1,69 @@
+{
+    "id": "uv-package",
+    "version": "1.0.0",
+    "name": "uv & uv Tool Package (via nanolayer)",
+    "documentationURL": "https://github.com/mamanakis/nanolayer/tree/main/docs/templates/devcontainer-feature-uv-package",
+    "description": "Bootstraps Astral 'uv' and 'uvx' via 'gh-release' if missing and installs isolated Python CLI tools into a shared prefix with sanitized non-root execution, login/interactive PATH persistence, and zero residual wheel caches.",
+    "options": {
+        "package": {
+            "type": "string",
+            "proposals": [
+                "ruff",
+                "ruff,mypy",
+                "httpie"
+            ],
+            "default": "",
+            "description": "Comma-separated PyPI CLI packages to install via 'uv tool install' (leave empty to bootstrap 'uv' and 'uvx' only)."
+        },
+        "version": {
+            "type": "string",
+            "proposals": [
+                "latest"
+            ],
+            "default": "latest",
+            "description": "Package version ('latest' or an exact version such as '0.9.0' appended as 'pkg==0.9.0' when no version specifier is given)."
+        },
+        "withPackages": {
+            "type": "string",
+            "default": "",
+            "description": "Optional comma-separated companion packages injected via '--with' into each installed tool environment."
+        },
+        "python": {
+            "type": "string",
+            "default": "",
+            "description": "Optional Python version or interpreter passed to 'uv tool install --python' (for example '3.13')."
+        },
+        "uvVersion": {
+            "type": "string",
+            "proposals": [
+                "latest"
+            ],
+            "default": "latest",
+            "description": "astral-sh/uv GitHub Release version to bootstrap when 'uv' is absent from PATH."
+        },
+        "uvToolDir": {
+            "type": "string",
+            "default": "/opt/uv/tools",
+            "description": "Shared UV_TOOL_DIR directory storing isolated tool virtual environments."
+        },
+        "uvToolBinDir": {
+            "type": "string",
+            "default": "/opt/uv/bin",
+            "description": "Shared UV_TOOL_BIN_DIR directory added to PATH (executables are also linked into /usr/local/bin)."
+        },
+        "uvPythonInstallDir": {
+            "type": "string",
+            "default": "/opt/uv/python",
+            "description": "Shared UV_PYTHON_INSTALL_DIR directory for uv-managed Python runtimes."
+        },
+        "installMissingUv": {
+            "type": "boolean",
+            "default": true,
+            "description": "Automatically bootstrap 'uv' and 'uvx' via 'nanolayer install gh-release astral-sh/uv uv,uvx' when absent from PATH."
+        }
+    },
+    "installsAfter": [
+        "ghcr.io/devcontainers/features/common-utils",
+        "ghcr.io/devcontainers/features/python"
+    ]
+}

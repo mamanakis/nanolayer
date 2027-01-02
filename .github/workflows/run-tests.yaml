@@ -46,12 +46,13 @@ jobs:
               - 'nanolayer/**'
               - 'tests/**'
               - 'scripts/**'
+              - 'docs/templates/**'
               - 'ci-targets.json'
               - '.github/dependabot.yml'
               - '.github/workflows/**'
               - 'pyproject.toml'
             packaging_files:
-              - 'nanolayer/__main__.py'
+              - 'nanolayer/**'
               - 'pyproject.toml'
               - 'ci-targets.json'
               - 'scripts/build_binary.sh'
@@ -163,7 +164,7 @@ jobs:
   run-tests:
     name: Integration (${{ matrix.config.name }})
     needs: [changes]
-    if: ${{ (github.event_name != 'workflow_dispatch' && needs.changes.outputs.relevant_files == 'true') || (github.event_name == 'workflow_dispatch' && (github.event.inputs.stage == 'all' || github.event.inputs.stage == '' || github.event.inputs.stage == 'integration')) }}
+    if: ${{ (github.event_name == 'pull_request' && needs.changes.outputs.relevant_files == 'true') || (github.event_name == 'workflow_dispatch' && (github.event.inputs.stage == 'all' || github.event.inputs.stage == '' || github.event.inputs.stage == 'integration')) }}
 
     strategy:
       fail-fast: false
@@ -258,7 +259,7 @@ jobs:
 
   registry-integration:
     needs: [changes]
-    if: ${{ (github.event_name != 'workflow_dispatch' && needs.changes.outputs.relevant_files == 'true') || (github.event_name == 'workflow_dispatch' && (github.event.inputs.stage == 'all' || github.event.inputs.stage == '' || github.event.inputs.stage == 'packaging-registry')) }}
+    if: ${{ (github.event_name == 'pull_request' && needs.changes.outputs.relevant_files == 'true') || (github.event_name == 'workflow_dispatch' && (github.event.inputs.stage == 'all' || github.event.inputs.stage == '' || github.event.inputs.stage == 'packaging-registry')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -276,7 +277,7 @@ jobs:
 
   binary-smoke-test:
     needs: [changes]
-    if: ${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.stage == 'all' || github.event.inputs.stage == '' || github.event.inputs.stage == 'binary')) || (github.event_name != 'workflow_dispatch' && (github.ref == 'refs/heads/main' || needs.changes.outputs.packaging_files == 'true')) }}
+    if: ${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.stage == 'all' || github.event.inputs.stage == '' || github.event.inputs.stage == 'binary')) || (github.event_name == 'pull_request' && needs.changes.outputs.packaging_files == 'true') }}
     runs-on: ubuntu-latest
 
     steps:
@@ -284,9 +285,9 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Build binary in Bookworm container
+      - name: Build binary with the GNU release builder
         env:
-          CONTAINER_IMAGE: python:3.14-slim-bookworm
+          CONTAINER_IMAGE: quay.io/pypa/manylinux_2_28_x86_64
           BINARY_NAME: nanolayer
         run: bash scripts/build_binary.sh
 

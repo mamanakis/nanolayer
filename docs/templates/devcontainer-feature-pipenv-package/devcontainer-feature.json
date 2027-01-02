@@ -1,0 +1,51 @@
+{
+    "id": "pipenv-package",
+    "version": "1.0.0",
+    "name": "Pipenv & Pipenv Environment Package (via nanolayer)",
+    "documentationURL": "https://github.com/mamanakis/nanolayer/tree/main/docs/templates/devcontainer-feature-pipenv-package",
+    "description": "Bootstraps Pipenv if missing and optionally installs Python packages into an isolated Pipenv-managed virtual environment with sanitized non-root execution and zero residual caches.",
+    "options": {
+        "package": {
+            "type": "string",
+            "proposals": [
+                "",
+                "httpie",
+                "black,isort"
+            ],
+            "default": "",
+            "description": "Optional comma-separated PyPI packages to install into a managed Pipenv environment (leave empty to bootstrap the 'pipenv' CLI only)."
+        },
+        "version": {
+            "type": "string",
+            "proposals": [
+                "latest"
+            ],
+            "default": "latest",
+            "description": "Package version ('latest' or an exact version such as '3.2.4' appended as 'pkg==3.2.4' when 'package' omits a version specifier)."
+        },
+        "envName": {
+            "type": "string",
+            "default": "default",
+            "description": "Identifier for the isolated Pipenv project directory under '/opt/pipenv/envs/<envName>' when 'package' is non-empty."
+        },
+        "python": {
+            "type": "string",
+            "default": "",
+            "description": "Optional Python version or interpreter path passed to 'pipenv --python'."
+        },
+        "venvInProject": {
+            "type": "boolean",
+            "default": true,
+            "description": "Persist 'PIPENV_VENV_IN_PROJECT=1' across container login and interactive shells."
+        },
+        "installMissingPipenv": {
+            "type": "boolean",
+            "default": true,
+            "description": "Automatically bootstrap Python 3 and Pipenv when 'pipenv' is absent from PATH."
+        }
+    },
+    "installsAfter": [
+        "ghcr.io/devcontainers/features/common-utils",
+        "ghcr.io/devcontainers/features/python"
+    ]
+}

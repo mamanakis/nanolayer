@@ -228,6 +228,8 @@ Key options:
 - `--invoke-entrypoint`: Execute the feature's `entrypoint` script immediately after installation.
 - `--verbose`: Run feature `install.sh` with `bash -x`.
 
+Authoring or migrating a Dev Container Features repository? Copy the ready-to-use POSIX `sh` bootstrap helper (`library_scripts.sh`), the 15 base starter templates and 8 thin-feature examples under [`docs/templates/`](docs/templates/) (`gh-release`, `apt-packages`, `apt-get-packages`, noninteractive `aptitude-packages`, `homebrew-package`, `npm-package`, `pipx-package`, `pipenv-package`, `uv-package`, `asdf-package`, `mise-package`, `sdkman-package`, `cargo-package`, `go-package`, `conda-package`, plus `thin-features/`), the [Thin Features Guide](docs/thin-features.md), the [Features Migration Plan](docs/features-migration-plan.md), and the copy-pasteable [Downstream Migration Guide](docs/downstream-migration-guide.md).
+
 ### Version Flags
 
 ```shell

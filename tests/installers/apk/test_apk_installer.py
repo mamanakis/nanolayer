@@ -16,7 +16,7 @@ pytestmark = pytest.mark.integration
                 'PYTHONPATH="$NL_PYTHONPATH" python3 -m nanolayer install pkg bash --no-clean-cache && '
                 "bash --version"
             ),
-            "python:3.14-alpine",
+            "python:3.14-alpine3.23",
             0,
             "linux/amd64",
             id="alpine-amd64",
@@ -25,7 +25,7 @@ pytestmark = pytest.mark.integration
             '"nanolayer-missing-xyz|bash"',
             "--ephemeral patch",
             "which bash && ! apk info -e patch >/dev/null 2>&1",
-            "python:3.14-alpine",
+            "python:3.14-alpine3.23",
             0,
             "linux/arm64",
             id="alpine-arm64",

@@ -1,0 +1,33 @@
+{
+    "id": "maven",
+    "version": "1.1.0",
+    "name": "Apache Maven (via SDKMAN!)",
+    "documentationURL": "https://github.com/mamanakis/devcontainers-features/tree/main/src/maven",
+    "description": "Apache Maven is a software project management and comprehension tool.",
+    "options": {
+        "version": {
+            "default": "latest",
+            "description": "Select the version of Apache Maven to install.",
+            "proposals": [
+                "latest"
+            ],
+            "type": "string"
+        },
+        "jdkVersion": {
+            "default": "latest",
+            "description": "Select or enter a JDK version to ensure via SDKMAN! ('latest', '21-tem', '17-tem', or 'none' to skip).",
+            "proposals": [
+                "latest",
+                "21-tem",
+                "17-tem",
+                "none"
+            ],
+            "type": "string"
+        }
+    },
+    "installsAfter": [
+        "ghcr.io/devcontainers/features/common-utils",
+        "ghcr.io/devcontainers/features/java",
+        "ghcr.io/mamanakis/devcontainers-features/sdkman-package"
+    ]
+}

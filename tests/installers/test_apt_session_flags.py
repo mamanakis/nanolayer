@@ -4,7 +4,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from apt_test_state import FakeAptState
 
+from nanolayer.installers import apt_common
 from nanolayer.installers.apt.apt_installer import AptInstaller
 from nanolayer.installers.apt_get.apt_get_installer import AptGetInstaller
 from nanolayer.installers.aptitude.aptitude_installer import AptitudeInstaller
@@ -96,11 +98,12 @@ def test_apt_installers_honor_clean_ppas_clean_cache_and_preserve_apt_list(
     )
 
     commands: list[str] = []
+    state = FakeAptState()
+    monkeypatch.setattr(apt_common, "_apt_output", state.output)
 
     def _fake_invoke(command: str, raise_on_failure: bool = True, **kwargs: Any) -> int:
         commands.append(command)
-        if command.startswith("dpkg -s "):
-            return 1
+        state.observe_success(command)
         return 0
 
     orig_exists = Path.exists
@@ -126,7 +129,7 @@ def test_apt_installers_honor_clean_ppas_clean_cache_and_preserve_apt_list(
     assert "add-apt-repository -y --no-update ppa:neovim-ppa/stable" in commands
     assert not any("--remove" in cmd for cmd in commands)
     assert "apt clean" not in commands
-    assert "apt-get -y purge software-properties-common --auto-remove" in commands
+    assert "apt-get -y -o APT::Get::AutomaticRemove=false purge software-properties-common" in commands
     assert not any(cmd.startswith("rm -rf -- /var/lib/apt/lists") for cmd in commands)
 
     commands.clear()
@@ -137,7 +140,7 @@ def test_apt_installers_honor_clean_ppas_clean_cache_and_preserve_apt_list(
     assert any(cmd.startswith("cp -p -R /var/lib/apt/lists") for cmd in commands)
     assert "add-apt-repository -y --no-update --remove ppa:neovim-ppa/stable" in commands
     assert "apt clean" in commands
-    assert "apt-get -y purge software-properties-common --auto-remove" in commands
+    assert "apt-get -y -o APT::Get::AutomaticRemove=false purge software-properties-common" in commands
     assert any(cmd.startswith("rm -rf -- /var/lib/apt/lists") for cmd in commands)
 
     commands.clear()
@@ -147,7 +150,7 @@ def test_apt_installers_honor_clean_ppas_clean_cache_and_preserve_apt_list(
         preserve_apt_list=False,
     )
     assert "aptitude clean" not in commands
-    assert "apt-get -y purge aptitude --auto-remove" in commands
+    assert "apt-get -y -o APT::Get::AutomaticRemove=false purge aptitude" in commands
 
 
 def test_invoker_streams_and_surfaces_stderr_lines_in_exception(
@@ -198,6 +201,8 @@ def test_apt_get_ppa_update_failure_preserves_stderr_and_cleans_up(
     monkeypatch.setattr(AptGetInstaller, "is_ubuntu", classmethod(lambda cls: True))
 
     commands: list[str] = []
+    state = FakeAptState()
+    monkeypatch.setattr(apt_common, "_apt_output", state.output)
     update_calls = 0
     ppa_release_err = (
         "E: The repository 'https://ppa.launchpadcontent.net/neovim-ppa/stable/ubuntu "
@@ -207,8 +212,7 @@ def test_apt_get_ppa_update_failure_preserves_stderr_and_cleans_up(
     def _fake_invoke(command: str, raise_on_failure: bool = True, **kwargs: Any) -> int:
         nonlocal update_calls
         commands.append(command)
-        if command.startswith("dpkg -s "):
-            return 1
+        state.observe_success(command)
         if command == "apt-get update -y":
             update_calls += 1
             if update_calls == 2:
@@ -239,7 +243,7 @@ def test_apt_get_ppa_update_failure_preserves_stderr_and_cleans_up(
 
     assert "add-apt-repository -y --no-update --remove ppa:neovim-ppa/stable" in commands
     assert "apt-get clean" in commands
-    assert "apt-get -y purge software-properties-common --auto-remove" in commands
+    assert "apt-get -y -o APT::Get::AutomaticRemove=false purge software-properties-common" in commands
     assert any(cmd.startswith("rm -rf -- /var/lib/apt/lists") for cmd in commands)
 
 
@@ -279,8 +283,6 @@ def test_apt_installers_reject_empty_and_flag_like_inputs(
 def test_apt_session_writes_and_cleans_ephemeral_retry_conf_and_retries_mirror_503(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from nanolayer.installers import apt_common
-
     conf_dir = tmp_path / "apt.conf.d"
     conf_dir.mkdir()
     monkeypatch.setattr(apt_common, "APT_CONF_D_DIR", str(conf_dir))

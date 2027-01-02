@@ -23,6 +23,7 @@ pytestmark = pytest.mark.integration
             True,
             (
                 "tmux -V && ! dpkg -s dos2unix >/dev/null 2>&1 && "
+                "dpkg-query -W -f='${db:Status-Status}\\n' sl | grep -qx installed && "
                 '$SUDO env PATH="$PATH" PYTHONPATH="$NL_PYTHONPATH" '
                 '"$PYTHON_BIN" -m nanolayer install pkg htop && '
                 'PKG_LISTS="$(ls -A /var/lib/apt/lists 2>/dev/null || true)" && '
@@ -64,6 +65,14 @@ def test_apt_get_install(
         if "dos2unix" in additional_flags
         else ""
     )
+    orphan_setup = (
+        "$SUDO apt-get update -y && "
+        "$SUDO apt-get install -y --no-install-recommends sl && "
+        "$SUDO apt-mark auto sl && "
+        "$SUDO apt-get -s autoremove | grep '^Remv sl ' >/dev/null && "
+        if check_rollback
+        else ""
+    )
     rollback_pre_check = (
         'if $SUDO env PATH="$PATH" PYTHONPATH="$NL_PYTHONPATH" '
         '"$PYTHON_BIN" -m nanolayer install apt-get nanolayer-nonexistent-pkg-xyz987; then exit 1; fi && '
@@ -81,7 +90,7 @@ def test_apt_get_install(
         f'PYTHON_BIN="$(command -v python3)" && '
         f"if command -v sudo >/dev/null 2>&1; then SUDO=sudo; else SUDO=; fi && "
         f'if dpkg -s software-properties-common >/dev/null 2>&1; then HAD_SPC=1; else HAD_SPC=0; fi && '
-        f"{ephemeral_pre_assert}"
+        f"{ephemeral_pre_assert}{orphan_setup}"
         f'BEFORE_LISTS="$(ls -A /var/lib/apt/lists 2>/dev/null || true)" && '
         f'BEFORE_SOURCES="$(ls -A /etc/apt/sources.list.d 2>/dev/null || true)" && '
         f"{rollback_pre_check}"

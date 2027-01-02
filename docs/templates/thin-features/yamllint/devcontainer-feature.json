@@ -1,0 +1,37 @@
+{
+    "id": "yamllint",
+    "version": "2.1.0",
+    "name": "yamllint (via pipx)",
+    "documentationURL": "https://github.com/mamanakis/devcontainers-features/tree/main/src/yamllint",
+    "description": "yamllint is a linter for YAML files that checks syntax validity, key repetition, and cosmetic formatting rules.",
+    "options": {
+        "version": {
+            "default": "latest",
+            "description": "Select the version of yamllint to install.",
+            "proposals": [
+                "latest"
+            ],
+            "type": "string"
+        },
+        "injections": {
+            "default": "",
+            "description": "Optional comma-separated companion packages to inject into the yamllint virtual environment.",
+            "type": "string"
+        },
+        "includeDeps": {
+            "default": false,
+            "description": "Include entrypoints of dependencies when installing via pipx.",
+            "type": "boolean"
+        },
+        "interpreter": {
+            "default": "",
+            "description": "Optional Python interpreter binary or path passed to 'pipx install --python'.",
+            "type": "string"
+        }
+    },
+    "installsAfter": [
+        "ghcr.io/devcontainers/features/common-utils",
+        "ghcr.io/devcontainers/features/python",
+        "ghcr.io/mamanakis/devcontainers-features/pipx-package"
+    ]
+}

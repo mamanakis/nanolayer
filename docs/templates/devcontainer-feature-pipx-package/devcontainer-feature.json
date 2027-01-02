@@ -1,0 +1,61 @@
+{
+    "id": "pipx-package",
+    "version": "1.0.0",
+    "name": "Pipx Python CLI Application (via nanolayer)",
+    "documentationURL": "https://github.com/mamanakis/nanolayer/tree/main/docs/templates/devcontainer-feature-pipx-package",
+    "description": "Bootstraps pipx if missing and installs isolated Python CLI applications into a shared prefix with sanitized non-root execution, optional package injections, and zero residual pip/pipx caches.",
+    "options": {
+        "package": {
+            "type": "string",
+            "proposals": [
+                "poetry",
+                "ruff",
+                "httpie,black"
+            ],
+            "default": "",
+            "description": "Comma-separated PyPI CLI packages to install via pipx (leave empty to bootstrap pipx only)."
+        },
+        "version": {
+            "type": "string",
+            "proposals": [
+                "latest"
+            ],
+            "default": "latest",
+            "description": "Package version ('latest' or an exact version such as '1.8.4' appended as 'pkg==1.8.4' when no version specifier is given)."
+        },
+        "injections": {
+            "type": "string",
+            "default": "",
+            "description": "Optional comma-separated companion packages to 'pipx inject' into each installed application venv."
+        },
+        "includeDeps": {
+            "type": "boolean",
+            "default": false,
+            "description": "Pass '--include-deps' to 'pipx install' to expose entrypoints from dependencies."
+        },
+        "interpreter": {
+            "type": "string",
+            "default": "",
+            "description": "Optional Python interpreter path or binary passed to 'pipx install --python'."
+        },
+        "pipxHome": {
+            "type": "string",
+            "default": "/opt/pipx",
+            "description": "Shared PIPX_HOME directory for isolated virtual environments."
+        },
+        "pipxBinDir": {
+            "type": "string",
+            "default": "/opt/pipx/bin",
+            "description": "Shared PIPX_BIN_DIR directory added to PATH (executables are also linked into /usr/local/bin)."
+        },
+        "installMissingPipx": {
+            "type": "boolean",
+            "default": true,
+            "description": "Automatically bootstrap Python 3 and pipx when 'pipx' is not already in PATH."
+        }
+    },
+    "installsAfter": [
+        "ghcr.io/devcontainers/features/common-utils",
+        "ghcr.io/devcontainers/features/python"
+    ]
+}

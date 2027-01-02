@@ -1,0 +1,62 @@
+{
+    "id": "conda-package",
+    "version": "1.0.0",
+    "name": "Miniforge Conda / Mamba Package (via nanolayer)",
+    "documentationURL": "https://github.com/mamanakis/nanolayer/tree/main/docs/templates/devcontainer-feature-conda-package",
+    "description": "Bootstraps SHA-256-verified Miniforge (conda + mamba on conda-forge) if missing and installs Conda packages into a shared prefix with sanitized non-root execution and zero residual tarball/repodata caches.",
+    "options": {
+        "package": {
+            "type": "string",
+            "proposals": [
+                "jq",
+                "numpy,scipy",
+                "ripgrep"
+            ],
+            "default": "",
+            "description": "Comma-separated Conda packages to install (leave empty to bootstrap Miniforge 'conda' and 'mamba' only)."
+        },
+        "version": {
+            "type": "string",
+            "proposals": [
+                "latest"
+            ],
+            "default": "latest",
+            "description": "Package version ('latest' or a version selector such as '1.26' appended as 'pkg=1.26' when an entry omits an explicit '=', '<', or '>' constraint)."
+        },
+        "channel": {
+            "type": "string",
+            "proposals": [
+                "conda-forge",
+                "conda-forge,bioconda"
+            ],
+            "default": "conda-forge",
+            "description": "Comma-separated Conda channels passed via '-c' (defaults exclusively to open-source 'conda-forge')."
+        },
+        "envName": {
+            "type": "string",
+            "default": "base",
+            "description": "Target Conda environment name ('base' installs into condaDir, or specify a named environment under '<condaDir>/envs/<envName>')."
+        },
+        "condaDir": {
+            "type": "string",
+            "default": "/opt/conda",
+            "description": "Shared Miniforge/Conda installation root directory (CONDA_DIR)."
+        },
+        "miniforgeVersion": {
+            "type": "string",
+            "proposals": [
+                "latest"
+            ],
+            "default": "latest",
+            "description": "conda-forge/miniforge GitHub Release tag to bootstrap when 'conda' is absent at condaDir."
+        },
+        "installMissingConda": {
+            "type": "boolean",
+            "default": true,
+            "description": "Automatically bootstrap Miniforge ('conda' + 'mamba' with 'conda-forge') when 'conda' is not installed at condaDir."
+        }
+    },
+    "installsAfter": [
+        "ghcr.io/devcontainers/features/common-utils"
+    ]
+}

@@ -2,7 +2,9 @@ import logging
 import os
 import platform
 import shutil
+import sys
 from enum import Enum
+from pathlib import Path
 from typing import Optional
 
 logger = logging.getLogger(__name__)
@@ -232,4 +234,34 @@ class LinuxInformationDesk:
     @staticmethod
     def has_root_privileges() -> bool:
         # credit: https://stackoverflow.com/a/69134255/5922329
-        return bool(os.environ.get("SUDO_UID")) or os.geteuid() == 0
+        if os.environ.get("SUDO_UID"):
+            return True
+        if sys.platform == "win32":
+            return False
+        return os.geteuid() == 0
+
+    @staticmethod
+    def is_writable_target_dir(target_dir: str | os.PathLike[str]) -> bool:
+        candidate = Path(target_dir)
+        if candidate.exists():
+            if not candidate.is_dir():
+                return False
+            return os.access(candidate, os.W_OK | os.X_OK)
+
+        parent = candidate.parent
+        while not parent.exists() and parent != parent.parent:
+            parent = parent.parent
+        if not parent.exists() or not parent.is_dir():
+            return False
+        return os.access(parent, os.W_OK | os.X_OK)
+
+    @classmethod
+    def is_writable_target_file(cls, target_file: str | os.PathLike[str]) -> bool:
+        candidate = Path(target_file)
+        if candidate.exists():
+            if candidate.is_dir():
+                return False
+            return os.access(candidate, os.W_OK) and cls.is_writable_target_dir(
+                candidate.parent
+            )
+        return cls.is_writable_target_dir(candidate.parent)

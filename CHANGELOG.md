@@ -4,6 +4,25 @@ All notable changes to `nanolayer` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Top-Level Privilege-Drop, Download & Shell Profile Helpers (`nanolayer exec`, `download`, `env-export`)**:
+  - Added `nanolayer exec` (`Invoker.invoke_argv` + `nanolayer/utils/user.py`) for clean non-root `UID`/`GID` and supplementary-group demotion, sanitized `HOME`/`USER`/`LOGNAME` environment setup, `SUDO_*` variable scrubbing, and `--provision-user <name>` creation on root-only base images.
+  - Added `nanolayer download` (`nanolayer/cli/helpers.py`) for atomic HTTPS streaming with built-in transient retries, `sha256` digest verification, and octal `--mode` permissions without leaving `curl` or `wget` in the final layer.
+  - Added `nanolayer env-export` (`nanolayer/utils/shell_rc.py`) to persist idempotent environment exports and deduplicated `PATH` prepends across `/etc/profile.d/nanolayer-<name>.sh` and non-login interactive shell RC files (`/etc/bash.bashrc`, `/etc/zsh/zshrc`, with rootless `~/.profile` fallback).
+- **Dev Container Feature Starter Templates (`docs/templates/`)**:
+  - Added `docs/templates/devcontainer-feature-gh-release/` with the canonical POSIX `sh` `library_scripts.sh` bootstrap library (`ensure_nanolayer` + `SHA256SUMS` verification, `NANOLAYER_CLI_LOCATION` propagation, and `nanolayer_*` wrappers) and reference `gh-release` feature manifest.
+  - Added Debian/Ubuntu package starter templates (`devcontainer-feature-apt-packages`, `devcontainer-feature-apt-get-packages`, and noninteractive `devcontainer-feature-aptitude-packages` with `Dpkg`/`Aptitude` conffile & resolver guards).
+  - Added ecosystem starter templates (`devcontainer-feature-homebrew-package`, `devcontainer-feature-npm-package`, `devcontainer-feature-pipx-package`, `devcontainer-feature-pipenv-package`, `devcontainer-feature-uv-package`, `devcontainer-feature-asdf-package`, `devcontainer-feature-mise-package`, `devcontainer-feature-sdkman-package`, `devcontainer-feature-cargo-package`, `devcontainer-feature-go-package`, and `devcontainer-feature-conda-package`) plus `scripts/sync_templates.py` to enforce byte-identical `library_scripts.sh` copies and LF line endings.
+
+### Changed
+
+- **Smart-Privilege `gh-release` & Automatic `bash` Bootstrap for `devcontainer-feature`**:
+  - Updated `GHReleaseInstaller` to check target directory writeability via `LinuxInformationDesk.is_writable_target_dir()`, enabling rootless binary installations into user-writable `--bin-location` paths.
+  - Updated `OCIFeatureInstaller` to auto-bootstrap `bash` via `PkgInstaller` when missing on minimal Linux containers and register system RC profile hooks when persisting `containerEnv` exports.
+
 ## [1.0.0] - 2027-01-01
 
 ### Added
@@ -24,7 +43,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Supply-Chain Provenance, Lifecycle Governance & Agent Playbooks**:
   - Published 4 standalone PyInstaller `--onefile` Linux binaries (`x86_64` & `aarch64` across `unknown-linux-gnu` and `unknown-linux-musl`) with `SHA256SUMS` and SLSA build provenance attestations (`actions/attest-build-provenance`).
   - Added `ci-targets.json`, `scripts/check_eol.py` (`--apply-upgrades`, `--upgrade-newer`, `--fail-on-eol`), `.github/workflows/lifecycle-watch.yaml`, `SUPPORT.md` (strict non-EOL policy), `MAINTAINING.md`, and `scripts/relocate_repo.py` (`--status`, `--dry-run`, `--check`).
-  - Added SHA-pinned GitHub Actions enforcement (`pinact.yaml`), grouped Dependabot updates, a Trivy `CRITICAL` runtime-dependency CI gate, native `ubuntu-24.04-arm` CI runners with Buildx GHA layer caching, and modular AI agent playbooks (`AGENTS.md` + `.agents/skills/*/SKILL.md`).
+  - Added offline SHA-pinned GitHub Actions enforcement, grouped Dependabot updates, a Trivy `CRITICAL` runtime-dependency CI gate, native `ubuntu-24.04-arm` CI runners with Buildx GHA layer caching, and modular AI agent playbooks (`AGENTS.md` + `.agents/skills/*/SKILL.md`).
 
 ### Changed
 

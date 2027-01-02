@@ -1,0 +1,46 @@
+{
+    "id": "npm-package",
+    "version": "1.0.0",
+    "name": "NPM Global Package (via nanolayer)",
+    "documentationURL": "https://github.com/mamanakis/nanolayer/tree/main/docs/templates/devcontainer-feature-npm-package",
+    "description": "Bootstraps Node.js/npm if missing and installs global npm CLI packages in a single clean layer with isolated ephemeral caches and idempotent PATH persistence.",
+    "options": {
+        "package": {
+            "type": "string",
+            "proposals": [
+                "typescript",
+                "@devcontainers/cli",
+                "pnpm,tsx"
+            ],
+            "default": "",
+            "description": "Comma-separated npm package names to install globally (supports '@scope/pkg'; leave empty to bootstrap Node.js/npm only)."
+        },
+        "version": {
+            "type": "string",
+            "proposals": [
+                "latest"
+            ],
+            "default": "latest",
+            "description": "Package version or dist-tag applied when an entry in 'package' omits an explicit '@<version>' suffix."
+        },
+        "prefix": {
+            "type": "string",
+            "default": "/usr/local",
+            "description": "Global installation prefix passed to 'npm install -g --prefix' (executables install to '<prefix>/bin')."
+        },
+        "ignoreScripts": {
+            "type": "boolean",
+            "default": false,
+            "description": "Pass '--ignore-scripts' to 'npm install -g' to disable lifecycle postinstall scripts."
+        },
+        "installMissingNpm": {
+            "type": "boolean",
+            "default": true,
+            "description": "Automatically install 'nodejs' and 'npm' via 'nanolayer install pkg' when 'npm' is absent from PATH."
+        }
+    },
+    "installsAfter": [
+        "ghcr.io/devcontainers/features/common-utils",
+        "ghcr.io/devcontainers/features/node"
+    ]
+}

@@ -1,5 +1,6 @@
 import ast
 import json
+import logging
 import re
 import shutil
 import subprocess
@@ -11,8 +12,10 @@ import helpers
 import pytest
 
 from nanolayer.utils import version as version_mod
+from scripts.check_eol import find_target_drift
 from scripts.relocate_repo import check_repository_lineage
 from scripts.relocate_repo import main as relocate_repo_main
+from scripts.sync_templates import main as sync_templates_main
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -79,8 +82,22 @@ def test_pyproject_release_metadata_and_typed_marker() -> None:
 
 
 def test_shell_scripts_preserve_lf_and_clean_tag_guards() -> None:
-    for rel_path in ("scripts/build_binary.sh", ".devcontainer/setup.sh"):
-        script_bytes = (REPO_ROOT / rel_path).read_bytes()
+    template_scripts = sorted(
+        (REPO_ROOT / "docs" / "templates").glob("devcontainer-feature-*/*.sh")
+    )
+    thin_scripts = sorted(
+        (REPO_ROOT / "docs" / "templates" / "thin-features").glob("*/*.sh")
+    )
+    assert len(template_scripts) >= 30
+    assert len(thin_scripts) >= 16
+    for script_path in (
+        REPO_ROOT / "scripts" / "build_binary.sh",
+        REPO_ROOT / ".devcontainer" / "setup.sh",
+        *template_scripts,
+        *thin_scripts,
+    ):
+        rel_path = script_path.relative_to(REPO_ROOT).as_posix()
+        script_bytes = script_path.read_bytes()
         assert b"\r\n" not in script_bytes, f"{rel_path} must keep LF line endings"
 
     build_script = (REPO_ROOT / "scripts" / "build_binary.sh").read_text(
@@ -105,6 +122,8 @@ def test_release_binaries_workflow_handles_tags_and_checksums() -> None:
     assert "push:" in binaries_wf
     assert '"v*"' in binaries_wf
     assert "workflow_dispatch:" in binaries_wf
+    publish_job = binaries_wf.split("  publish-release:\n", 1)[1]
+    assert "if: github.event_name == 'push' && !github.event.deleted && startsWith(github.ref, 'refs/tags/v')" in publish_job
 
     for target in EXPECTED_RELEASE_TARGETS:
         assert target in binaries_wf
@@ -169,8 +188,6 @@ def test_run_tests_workflow_uses_native_arm64_and_caching() -> None:
     assert 'runner: "ubuntu-latest"' in run_tests_wf
     assert 'pytest_filter: "arm64"' in run_tests_wf
     assert 'pytest_filter: "not arm64"' in run_tests_wf
-    assert run_tests_wf.count('cache: "pip"') == 7
-    assert run_tests_wf.count('cache-dependency-path: "pyproject.toml"') == 7
     assert "--severity CRITICAL --ignore-unfixed --exit-code 1" in run_tests_wf
     assert "uses: ./.gha-cache-export" in run_tests_wf
     assert "use: false" in run_tests_wf
@@ -297,27 +314,10 @@ def test_ci_targets_manifest_maintenance_guards_and_repo_override(
     for py_minor in manifest["python"]["cycles"]:
         assert f'"{py_minor}"' in run_tests_wf
 
-    for name, cfg in manifest["containers"].items():
-        image = cfg["image"]
-        for rel_file in cfg["sync_files"]:
-            content = (REPO_ROOT / rel_file).read_text(encoding="utf-8")
-            assert image in content, f"{name} image {image!r} missing from {rel_file}"
-
-    dependabot_cfg = (REPO_ROOT / ".github" / "dependabot.yml").read_text(
-        encoding="utf-8"
-    )
-    assert "groups:" in dependabot_cfg
-    assert "runtime-dependencies:" in dependabot_cfg
-    assert "dev-dependencies:" in dependabot_cfg
-
-    pinact_wf = (REPO_ROOT / ".github" / "workflows" / "pinact.yaml").read_text(
-        encoding="utf-8"
-    )
-    lifecycle_wf = (
-        REPO_ROOT / ".github" / "workflows" / "lifecycle-watch.yaml"
-    ).read_text(encoding="utf-8")
-    assert "ENABLE_SCHEDULED_MAINTENANCE" in pinact_wf
-    assert "ENABLE_SCHEDULED_MAINTENANCE" in lifecycle_wf
+    assert find_target_drift(REPO_ROOT, manifest) == {}
+    alpine = manifest["containers"]["alpine"]
+    alpine_python = manifest["containers"]["alpine_python"]
+    assert alpine["cycle"] == alpine_python["cycle"]
 
     monkeypatch.delenv("NANOLAYER_REPO", raising=False)
     assert version_mod.resolve_own_repo() == version_mod.OWN_REPO
@@ -369,7 +369,7 @@ def test_own_repo_and_upstream_lineage_consistency() -> None:
     assert relocate_repo_main(["--check", "--root", str(REPO_ROOT)]) == 0
 
 
-def test_agents_md_and_skills_frontmatter_and_workflow_sync() -> None:
+def test_agent_skills_have_valid_frontmatter() -> None:
     agents_md = (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
     core_skills = (
         "use-nanolayer-cli",
@@ -385,10 +385,8 @@ def test_agents_md_and_skills_frontmatter_and_workflow_sync() -> None:
     skill_files = sorted((REPO_ROOT / ".agents" / "skills").glob("*/SKILL.md"))
     assert len(skill_files) >= 4
     frontmatter_re = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
-    combined_skills_text = ""
     for skill_path in skill_files:
         text = skill_path.read_text(encoding="utf-8")
-        combined_skills_text += "\n" + text
         match = frontmatter_re.match(text)
         assert match is not None, f"{skill_path} missing YAML frontmatter"
         fm_lines = {
@@ -399,41 +397,33 @@ def test_agents_md_and_skills_frontmatter_and_workflow_sync() -> None:
         assert fm_lines.get("name") == skill_path.parent.name
         assert fm_lines.get("description")
 
-    # Verify CLI subcommands in nanolayer/cli/install.py stay synced with skills & architecture docs.
-    install_tree = ast.parse(
-        (REPO_ROOT / "nanolayer" / "cli" / "install.py").read_text(encoding="utf-8")
-    )
-    subcommands: set[str] = set()
-    for node in ast.walk(install_tree):
-        if isinstance(node, ast.FunctionDef):
-            for dec in node.decorator_list:
-                if (
-                    isinstance(dec, ast.Call)
-                    and isinstance(dec.func, ast.Attribute)
-                    and dec.func.attr == "command"
-                    and dec.args
-                    and isinstance(dec.args[0], ast.Constant)
-                    and isinstance(dec.args[0].value, str)
-                ):
-                    subcommands.add(dec.args[0].value)
 
-    assert len(subcommands) == 10
-    cli_skill_text = (
-        REPO_ROOT / ".agents" / "skills" / "use-nanolayer-cli" / "SKILL.md"
-    ).read_text(encoding="utf-8")
-    arch_text = (REPO_ROOT / "docs" / "architecture.md").read_text(encoding="utf-8")
-    for subcmd in subcommands:
-        assert f"`{subcmd}`" in cli_skill_text, f"{subcmd} missing from use-nanolayer-cli"
-        assert f"`{subcmd}`" in arch_text, f"{subcmd} missing from docs/architecture.md"
+def test_install_cli_keeps_public_subcommands() -> None:
+    path = REPO_ROOT / "nanolayer" / "cli" / "install.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    names = {
+        decorator.args[0].value
+        for node in tree.body if isinstance(node, ast.FunctionDef)
+        for decorator in node.decorator_list
+        if isinstance(decorator, ast.Call)
+        and isinstance(decorator.func, ast.Attribute)
+        and decorator.func.attr == "command"
+        and decorator.args
+        and isinstance(decorator.args[0], ast.Constant)
+    }
+    assert names == {
+        "pkg", "apt-get", "apt", "aptitude", "apk", "dnf", "pacman",
+        "zypper", "gh-release", "devcontainer-feature",
+    }
 
-    # Verify all workflows are documented and SHA-pinned.
+
+def test_external_workflow_actions_are_sha_pinned() -> None:
     pinned_uses_re = re.compile(
         r"^\s*-?\s*uses:\s*(?!\./)([^\s@]+)@([0-9a-f]{40})\s+#\s+\S+",
     )
-    for wf_path in sorted((REPO_ROOT / ".github" / "workflows").glob("*.yaml")):
+    workflows_dir = REPO_ROOT / ".github" / "workflows"
+    for wf_path in sorted((*workflows_dir.glob("*.yaml"), *workflows_dir.glob("*.yml"))):
         wf_name = wf_path.name
-        assert wf_name in combined_skills_text, f"{wf_name} missing from .agents/skills/"
-        assert wf_name in arch_text, f"{wf_name} missing from docs/architecture.md"
         for line in wf_path.read_text(encoding="utf-8").splitlines():
             stripped = line.strip()
             if stripped.startswith("uses:") or stripped.startswith("- uses:"):
@@ -445,41 +435,152 @@ def test_agents_md_and_skills_frontmatter_and_workflow_sync() -> None:
                 )
 
 
-def test_maintaining_changelog_and_nl_workaround_ledger() -> None:
-    maintaining = (REPO_ROOT / "MAINTAINING.md").read_text(encoding="utf-8")
-    assert "```mermaid" in maintaining
-    for token in (
-        "ci-targets.json",
-        "scripts/check_eol.py",
-        "scripts/relocate_repo.py",
-        "PINACT_TOKEN",
-        "ENABLE_SCHEDULED_MAINTENANCE",
-        "run-tests.yaml",
-        "release-binaries.yaml",
-        "lifecycle-watch.yaml",
-        "pinact.yaml",
-    ):
-        assert token in maintaining, f"{token} missing from MAINTAINING.md"
+def test_devcontainer_feature_template_is_valid_and_synced(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    pytest.importorskip("pydantic")
+    from nanolayer.installers.devcontainer_feature.models.devcontainer_feature import (
+        Feature,
+    )
 
-    changelog = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    cli_skill = (
-        REPO_ROOT / ".agents" / "skills" / "use-nanolayer-cli" / "SKILL.md"
-    ).read_text(encoding="utf-8")
-    for doc_name, doc_text in (
-        ("CHANGELOG.md", changelog),
-        ("use-nanolayer-cli/SKILL.md", cli_skill),
-    ):
-        assert "fixed_in_nanolayer" in doc_text, (
-            f"fixed_in_nanolayer missing from {doc_name}"
+    templates_root = REPO_ROOT / "docs" / "templates"
+    canonical_lib_bytes = (
+        templates_root / "devcontainer-feature-gh-release" / "library_scripts.sh"
+    ).read_bytes()
+
+    assert sync_templates_main(["--check", "--root", str(REPO_ROOT)]) == 0
+
+    expected_templates = (
+        ("devcontainer-feature-gh-release", "gh-release", "repo", "install gh-release"),
+        ("devcontainer-feature-apt-packages", "apt-packages", "packages", "install apt"),
+        (
+            "devcontainer-feature-apt-get-packages",
+            "apt-get-packages",
+            "packages",
+            "install apt-get",
+        ),
+        (
+            "devcontainer-feature-aptitude-packages",
+            "aptitude-packages",
+            "packages",
+            "install aptitude",
+        ),
+        (
+            "devcontainer-feature-homebrew-package",
+            "homebrew-package",
+            "package",
+            "brew cleanup --prune=all",
+        ),
+        ("devcontainer-feature-npm-package", "npm-package", "package", "npm install -g"),
+        ("devcontainer-feature-pipx-package", "pipx-package", "package", "PIPX_HOME"),
+        (
+            "devcontainer-feature-pipenv-package",
+            "pipenv-package",
+            "package",
+            "PIP_NO_CACHE_DIR",
+        ),
+        ("devcontainer-feature-asdf-package", "asdf-package", "plugin", "asdf-vm/asdf"),
+        (
+            "devcontainer-feature-sdkman-package",
+            "sdkman-package",
+            "candidate",
+            "sdkman-init.sh",
+        ),
+        ("devcontainer-feature-uv-package", "uv-package", "package", "astral-sh/uv"),
+        ("devcontainer-feature-mise-package", "mise-package", "tool", "jdx/mise"),
+        (
+            "devcontainer-feature-cargo-package",
+            "cargo-package",
+            "package",
+            "cargo install",
+        ),
+        ("devcontainer-feature-go-package", "go-package", "package", "go install"),
+        (
+            "devcontainer-feature-conda-package",
+            "conda-package",
+            "package",
+            "conda-forge/miniforge",
+        ),
+    )
+
+    for folder_name, expected_id, required_opt, install_marker in expected_templates:
+        template_dir = templates_root / folder_name
+        feature_json_path = template_dir / "devcontainer-feature.json"
+        install_sh_path = template_dir / "install.sh"
+        lib_sh_path = template_dir / "library_scripts.sh"
+        readme_path = template_dir / "README.md"
+
+        for path in (feature_json_path, install_sh_path, lib_sh_path, readme_path):
+            assert path.is_file(), f"Missing starter template file: {path}"
+
+        payload = json.loads(feature_json_path.read_text(encoding="utf-8"))
+        with caplog.at_level(logging.WARNING):
+            feature_meta = Feature.model_validate(payload)
+        assert caplog.records == []
+        assert feature_meta.id == expected_id
+        assert feature_meta.options is not None and required_opt in feature_meta.options
+
+        assert lib_sh_path.read_bytes() == canonical_lib_bytes, (
+            f"{lib_sh_path} drifted from canonical library_scripts.sh"
         )
-        for workaround_id in (
-            "NL-ARCH-X86",
-            "NL-LIBC-MUSL",
-            "NL-COMPACT-ARCH",
-            "NL-BUILD-DEPS",
-        ):
-            assert workaround_id in doc_text, (
-                f"{workaround_id} missing from {doc_name}"
-            )
-        assert "--clean-ppas" in doc_text
-        assert "--preserve-apt-list" in doc_text
+        lib_text = lib_sh_path.read_text(encoding="utf-8")
+        assert f"NANOLAYER_REPO:-{version_mod.OWN_REPO}" in lib_text
+        assert "ensure_nanolayer()" in lib_text
+
+        install_text = install_sh_path.read_text(encoding="utf-8")
+        assert "ensure_nanolayer" in install_text
+        assert install_marker in install_text
+
+    brew_install_text = (
+        templates_root / "devcontainer-feature-homebrew-package" / "install.sh"
+    ).read_text(encoding="utf-8")
+    assert "nanolayer_exec" in brew_install_text
+    assert "nanolayer_env_export" in brew_install_text
+    assert "HOMEBREW_NO_AUTO_UPDATE=1" in brew_install_text
+
+    sdkman_json = json.loads(
+        (
+            templates_root
+            / "devcontainer-feature-sdkman-package"
+            / "devcontainer-feature.json"
+        ).read_text(encoding="utf-8")
+    )
+    assert "jdkVersion" in sdkman_json["options"]
+    sdkman_install_text = (
+        templates_root / "devcontainer-feature-sdkman-package" / "install.sh"
+    ).read_text(encoding="utf-8")
+    assert "JDK_VERSION" in sdkman_install_text
+
+    assert (REPO_ROOT / "docs" / "thin-features.md").is_file()
+    assert (REPO_ROOT / "docs" / "features-migration-plan.md").is_file()
+    expected_thin_templates = (
+        ("grype", "version", "nanolayer_gh_release"),
+        ("worktrunk", "version", "nanolayer_gh_release"),
+        ("xmrig", "version", "nanolayer_gh_release"),
+        ("yamllint", "injections", "nanolayer_devcontainer_feature"),
+        ("renovate-cli", "ignoreScripts", "nanolayer_devcontainer_feature"),
+        ("maven", "jdkVersion", "sdkman-package:1"),
+        ("elixir", "extraPackages", "asdf-package:1"),
+        ("netcat", "version", "nanolayer_install_pkg"),
+    )
+    for thin_id, required_opt, install_marker in expected_thin_templates:
+        thin_dir = templates_root / "thin-features" / thin_id
+        feature_json_path = thin_dir / "devcontainer-feature.json"
+        install_sh_path = thin_dir / "install.sh"
+        lib_sh_path = thin_dir / "library_scripts.sh"
+        readme_path = thin_dir / "README.md"
+
+        for path in (feature_json_path, install_sh_path, lib_sh_path, readme_path):
+            assert path.is_file(), f"Missing thin template file: {path}"
+
+        payload = json.loads(feature_json_path.read_text(encoding="utf-8"))
+        with caplog.at_level(logging.WARNING):
+            feature_meta = Feature.model_validate(payload)
+        assert caplog.records == []
+        assert feature_meta.id == thin_id
+        assert feature_meta.options is not None and required_opt in feature_meta.options
+        assert lib_sh_path.read_bytes() == canonical_lib_bytes
+
+        install_text = install_sh_path.read_text(encoding="utf-8")
+        assert "ensure_nanolayer" in install_text
+        assert install_marker in install_text

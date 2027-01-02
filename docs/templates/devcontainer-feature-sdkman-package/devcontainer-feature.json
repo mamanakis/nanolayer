@@ -1,0 +1,55 @@
+{
+    "id": "sdkman-package",
+    "version": "1.0.0",
+    "name": "SDKMAN! Candidate / JVM SDK (via nanolayer)",
+    "documentationURL": "https://github.com/mamanakis/nanolayer/tree/main/docs/templates/devcontainer-feature-sdkman-package",
+    "description": "Bootstraps SDKMAN! if missing and installs JVM SDK candidates (Java, Maven, Gradle, Kotlin, sbt, etc.) into a shared prefix with sanitized non-root execution, login/interactive PATH persistence, and zero residual archive caches.",
+    "options": {
+        "candidate": {
+            "type": "string",
+            "proposals": [
+                "java",
+                "maven",
+                "gradle",
+                "kotlin"
+            ],
+            "default": "",
+            "description": "SDKMAN! candidate identifier to install (for example 'java', 'maven', 'gradle', 'kotlin'; leave empty to bootstrap the SDKMAN! CLI only)."
+        },
+        "version": {
+            "type": "string",
+            "proposals": [
+                "latest",
+                "21-tem",
+                "17-tem"
+            ],
+            "default": "latest",
+            "description": "Candidate version identifier passed to 'sdk install <candidate> <version>', 'latest' for SDKMAN!'s default stable release, or a prefix/vendor selector such as '21-tem'."
+        },
+        "jdkVersion": {
+            "type": "string",
+            "proposals": [
+                "none",
+                "latest",
+                "21-tem",
+                "17-tem"
+            ],
+            "default": "none",
+            "description": "Optional JDK version to provision via SDKMAN! before installing non-Java candidates ('none' to skip, 'latest' to install SDKMAN!'s default JDK when 'java' is absent, or a selector such as '21-tem')."
+        },
+        "sdkmanDir": {
+            "type": "string",
+            "default": "/usr/local/sdkman",
+            "description": "Shared SDKMAN_DIR installation directory storing candidates, initialization scripts, and metadata."
+        },
+        "installMissingSdkman": {
+            "type": "boolean",
+            "default": true,
+            "description": "Automatically bootstrap SDKMAN! and required OS packages when SDKMAN! is not already installed at sdkmanDir."
+        }
+    },
+    "installsAfter": [
+        "ghcr.io/devcontainers/features/common-utils",
+        "ghcr.io/devcontainers/features/java"
+    ]
+}

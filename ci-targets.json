@@ -72,6 +72,39 @@
       "sync_files": [
         "tests/installers/zypper/test_zypper_installer.py"
       ]
+    },
+    "alpine_python": {
+      "product": "alpine",
+      "cycle": "3.23",
+      "image": "python:3.14-alpine3.23",
+      "image_template": "python:3.14-alpine{cycle}",
+      "sync_files": [
+        ".github/workflows/release-binaries.yaml",
+        "tests/installers/apk/test_apk_installer.py",
+        "tests/installers/gh_release/test_gh_release_installer.py"
+      ]
+    },
+    "debian_python": {
+      "product": "debian",
+      "cycle": "12",
+      "image": "python:3.14-slim-bookworm",
+      "image_template": "python:3.14-slim-{codename_lower}",
+      "sync_files": [
+        "scripts/build_binary.sh"
+      ]
+    },
+    "devcontainers_debian_python": {
+      "product": "debian",
+      "cycle": "12",
+      "image": "mcr.microsoft.com/devcontainers/python:3.14-bookworm",
+      "image_template": "mcr.microsoft.com/devcontainers/python:3.14-{codename_lower}",
+      "sync_files": [
+        "tests/installers/apt/test_apt_installer.py",
+        "tests/installers/apt_get/test_apt_get_installer.py",
+        "tests/installers/aptitude/test_aptitude_installer.py",
+        "tests/installers/devcontainer_feature/test_oci_feature_integration.py",
+        "tests/installers/gh_release/test_gh_release_installer.py"
+      ]
     }
   }
 }

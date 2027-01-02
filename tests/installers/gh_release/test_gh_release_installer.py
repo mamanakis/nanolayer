@@ -4,7 +4,7 @@ from helpers import execute_current_python_in_container, get_container_pythonpat
 pytestmark = pytest.mark.integration
 
 DEBIAN_IMAGE = "mcr.microsoft.com/devcontainers/python:3.14-bookworm"
-ALPINE_IMAGE = "python:3.14-alpine"
+ALPINE_IMAGE = "python:3.14-alpine3.23"
 
 
 @pytest.mark.parametrize(

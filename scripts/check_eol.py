@@ -43,7 +43,7 @@ def _parse_version_tuple(cycle: str) -> tuple[int, ...] | None:
 def _evaluate_eol(
     raw_eol: Any, today: date, warn_days: int
 ) -> tuple[str, str, int | None]:
-    if raw_eol is False or raw_eol is None:
+    if raw_eol is False:
         return ("active", "supported", None)
     if raw_eol is True:
         return ("eol", "true", -1)
@@ -147,6 +147,16 @@ def _write_lf_text(path: Path, content: str) -> None:
     path.write_bytes(normalized.encode("utf-8"))
 
 
+def find_target_drift(repo_root: Path, manifest: dict[str, Any]) -> dict[str, list[str]]:
+    drift: dict[str, list[str]] = {}
+    for name, cfg in manifest.get("containers", {}).items():
+        for rel_file in cfg.get("sync_files", []):
+            target = repo_root / rel_file
+            if not target.is_file() or cfg["image"] not in target.read_text(encoding="utf-8"):
+                drift.setdefault(name, []).append(rel_file)
+    return drift
+
+
 def run_lifecycle_check(
     repo_root: Path,
     manifest_path: Path,
@@ -177,6 +187,16 @@ def run_lifecycle_check(
     upgraded: list[dict[str, str]] = []
     alerts: list[dict[str, str]] = []
     manifest_dirty = False
+    drift = find_target_drift(repo_root, manifest)
+    for target, paths in drift.items():
+        alerts.append(
+            {
+                "target": target,
+                "status": "drift",
+                "eol": "unknown",
+                "recommendation": f"Restore manifest image in: {', '.join(paths)}",
+            }
+        )
 
     py_cfg = manifest.get("python", {})
     py_product = str(py_cfg.get("product", "python"))
@@ -229,6 +249,15 @@ def run_lifecycle_check(
                         ),
                     }
                 )
+        if res.status == "unknown":
+            alerts.append(
+                {
+                    "target": res.name,
+                    "status": res.status,
+                    "eol": res.eol,
+                    "recommendation": res.note or "Verify lifecycle data for this Python cycle",
+                }
+            )
         results.append(res)
 
     containers: dict[str, dict[str, Any]] = manifest.get("containers", {})
@@ -269,7 +298,7 @@ def run_lifecycle_check(
             rendered = _render_image(template, newer_entry)
             if rendered is not None and rendered != old_image:
                 new_image = rendered
-                if apply_upgrades:
+                if apply_upgrades and not drift:
                     cfg["cycle"] = rec_cycle
                     codename_raw = str(newer_entry.get("codename", "")).strip()
                     if codename_raw and "codename" in cfg:
@@ -278,12 +307,8 @@ def run_lifecycle_check(
                     manifest_dirty = True
                     for rel_file in sync_files:
                         target_file = repo_root / rel_file
-                        if target_file.is_file():
-                            text = target_file.read_text(encoding="utf-8")
-                            if old_image in text:
-                                _write_lf_text(
-                                    target_file, text.replace(old_image, new_image)
-                                )
+                        text = target_file.read_text(encoding="utf-8")
+                        _write_lf_text(target_file, text.replace(old_image, new_image))
                     upgraded.append(
                         {
                             "target": name,
@@ -299,13 +324,14 @@ def run_lifecycle_check(
             elif rendered is None:
                 note = "Newer cycle found but missing codename metadata for template"
 
-        if status in ("eol", "approaching_eol") and new_image is None:
+        applied = apply_upgrades and not drift and new_image is not None
+        if status in ("eol", "approaching_eol", "unknown") and not applied:
             alerts.append(
                 {
                     "target": name,
                     "status": status,
                     "eol": eol_str,
-                    "recommendation": note or f"Manual upgrade review needed for {old_image}",
+                    "recommendation": note or f"Verify lifecycle data or update {old_image}",
                 }
             )
 
@@ -318,7 +344,7 @@ def run_lifecycle_check(
                 eol=eol_str,
                 days_remaining=days_left,
                 recommended_cycle=rec_cycle,
-                upgraded_image=new_image if apply_upgrades else None,
+                upgraded_image=new_image if applied else None,
                 note=note,
             )
         )
@@ -336,6 +362,7 @@ def run_lifecycle_check(
         "date": effective_today.isoformat(),
         "warn_days_before_eol": warn_days,
         "status": overall,
+        "drift": drift,
         "upgraded": upgraded,
         "alerts": alerts,
         "results": [asdict(r) for r in results],
@@ -413,7 +440,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--fail-on-eol",
         action="store_true",
-        help="Exit non-zero if any tracked Python or container target remains EOL",
+        help="Exit non-zero for unresolved EOL, unknown lifecycle data or target drift",
+    )
+    parser.add_argument(
+        "--check-sync", action="store_true", help="Check declared image references offline"
     )
     parser.add_argument("--json-report", default=None, help="Write JSON report to path")
     parser.add_argument(
@@ -423,6 +453,11 @@ def main(argv: list[str] | None = None) -> int:
 
     manifest_path = Path(args.manifest).resolve()
     repo_root = manifest_path.parent
+    if args.check_sync:
+        drift = find_target_drift(repo_root, json.loads(manifest_path.read_text(encoding="utf-8")))
+        for target, paths in drift.items():
+            print(f"{target}: image missing from {', '.join(paths)}", file=sys.stderr)
+        return int(bool(drift))
     try:
         report = run_lifecycle_check(
             repo_root=repo_root,
@@ -443,6 +478,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.markdown_report:
         _write_lf_text(Path(args.markdown_report), markdown)
 
+    if args.apply_upgrades and report["drift"]:
+        print("Error: target drift prevented all updates; see report.", file=sys.stderr)
+        return 1
+    if args.fail_on_eol and (
+        report["drift"] or any(item["status"] == "unknown" for item in report["results"])
+    ):
+        print("Error: lifecycle data or image references could not be verified.", file=sys.stderr)
+        return 1
     if args.fail_on_eol and has_unupgraded_eol(report):
         eol_names = [
             str(item["name"])

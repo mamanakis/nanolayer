@@ -1,0 +1,61 @@
+{
+    "id": "cargo-package",
+    "version": "1.0.0",
+    "name": "Rust Cargo Crate Binary (via nanolayer)",
+    "documentationURL": "https://github.com/mamanakis/nanolayer/tree/main/docs/templates/devcontainer-feature-cargo-package",
+    "description": "Bootstraps Rust/Cargo if missing and installs Rust CLI crates into a shared prefix with optional 'cargo-binstall' prebuilt acceleration, sanitized non-root execution, and zero residual registry/target caches.",
+    "options": {
+        "package": {
+            "type": "string",
+            "proposals": [
+                "ripgrep",
+                "fd-find,bat",
+                "just"
+            ],
+            "default": "",
+            "description": "Comma-separated crates.io package names to install (leave empty to bootstrap the Rust/Cargo toolchain only)."
+        },
+        "version": {
+            "type": "string",
+            "proposals": [
+                "latest"
+            ],
+            "default": "latest",
+            "description": "Crate version ('latest' or an exact version such as '14.1.0' passed via '--version' when 'package' omits '@<version>')."
+        },
+        "features": {
+            "type": "string",
+            "default": "",
+            "description": "Optional comma-separated Cargo crate features passed via '--features'."
+        },
+        "locked": {
+            "type": "boolean",
+            "default": true,
+            "description": "Pass '--locked' to 'cargo install' to enforce upstream Cargo.lock dependencies."
+        },
+        "preferBinstall": {
+            "type": "boolean",
+            "default": false,
+            "description": "Download an ephemeral 'cargo-binstall' binary to fetch precompiled crate binaries before falling back to 'cargo install' source builds."
+        },
+        "cargoInstallRoot": {
+            "type": "string",
+            "default": "/usr/local/cargo",
+            "description": "Shared installation root ('<cargoInstallRoot>/bin' is persisted on PATH)."
+        },
+        "extraPackages": {
+            "type": "string",
+            "default": "",
+            "description": "Optional comma-separated OS runtime libraries required by native crates (supports 'pkgA|pkgB' fallbacks)."
+        },
+        "installMissingCargo": {
+            "type": "boolean",
+            "default": true,
+            "description": "Automatically install 'cargo', 'rustc', and C linker prerequisites via 'nanolayer install pkg' when 'cargo' is absent from PATH."
+        }
+    },
+    "installsAfter": [
+        "ghcr.io/devcontainers/features/common-utils",
+        "ghcr.io/devcontainers/features/rust"
+    ]
+}

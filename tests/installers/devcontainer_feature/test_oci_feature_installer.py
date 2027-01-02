@@ -1,6 +1,8 @@
+import io
 import json
 import logging
 import shlex
+import tarfile
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Optional, Union
@@ -253,9 +255,11 @@ def test_oci_feature_selects_payload_layer_when_attestation_layers_present(
     captured_download: dict[str, object] = {}
 
     def _fake_download_layer(
-        oci_input: str, layer_num: int, output_file: str | Path
+        oci_input: str, layer_num: int, output_file: str | Path, *,
+        layer_digest: str | None = None,
     ) -> None:
         captured_download["layer_num"] = layer_num
+        captured_download["layer_digest"] = layer_digest
         captured_download["output_file"] = Path(output_file).name
         Path(output_file).write_bytes(b"tar")
 
@@ -271,6 +275,7 @@ def test_oci_feature_selects_payload_layer_when_attestation_layers_present(
     )
     assert captured_download == {
         "layer_num": 1,
+        "layer_digest": "sha256:feat",
         "output_file": "devcontainer-feature.tgz",
     }
     assert Path(downloaded_path).is_file()
@@ -310,3 +315,33 @@ def test_feature_metadata_tolerates_x_thin_deprecated_legacy_and_depends_on(
         "target": "ghcr.io/devcontainers-extra/features/gh-release:1",
         "repo": "BurntSushi/ripgrep",
     }
+
+
+def test_feature_extraction_uses_explicit_payload_without_refetching_manifest(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from nanolayer.utils.oci_registry import OCIRegistry
+
+    manifest_calls = []
+    payload = b'{"id": "demo", "version": "1.0.0"}'
+
+    def manifest(ref: str) -> dict[str, list[dict[str, str]]]:
+        manifest_calls.append(ref)
+        return {"layers": [
+            {"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip", "digest": "sha256:other"},
+            {"mediaType": "application/vnd.devcontainers.layer.v1+tar", "digest": "sha256:feat"},
+        ]}
+
+    def blob(ref: str, digest: str, output: Path) -> None:
+        assert digest == "sha256:feat"
+        with tarfile.open(output, "w:gz") as archive:
+            member = tarfile.TarInfo(OCIFeature.DEVCONTAINER_JSON_FILENAME)
+            member.size = len(payload)
+            archive.addfile(member, io.BytesIO(payload))
+
+    monkeypatch.setattr(OCIRegistry, "get_manifest", staticmethod(manifest))
+    monkeypatch.setattr(OCIRegistry, "_stream_blob_to_file", staticmethod(blob))
+    ref = "ghcr.io/example/features/demo:1"
+    OCIFeature.download_and_extract(ref, tmp_path)
+    assert manifest_calls == [ref]
+    assert (tmp_path / OCIFeature.DEVCONTAINER_JSON_FILENAME).read_bytes() == payload

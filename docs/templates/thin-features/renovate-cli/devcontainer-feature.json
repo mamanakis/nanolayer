@@ -1,0 +1,27 @@
+{
+    "id": "renovate-cli",
+    "version": "2.1.0",
+    "name": "Renovate CLI (via npm)",
+    "documentationURL": "https://github.com/mamanakis/devcontainers-features/tree/main/src/renovate-cli",
+    "description": "Renovate is a universal dependency update tool. Multi-platform and multi-language.",
+    "options": {
+        "version": {
+            "default": "latest",
+            "description": "Select the version of Renovate CLI to install.",
+            "proposals": [
+                "latest"
+            ],
+            "type": "string"
+        },
+        "ignoreScripts": {
+            "default": false,
+            "description": "Pass '--ignore-scripts' to 'npm install -g' to skip lifecycle postinstall scripts.",
+            "type": "boolean"
+        }
+    },
+    "installsAfter": [
+        "ghcr.io/devcontainers/features/common-utils",
+        "ghcr.io/devcontainers/features/node",
+        "ghcr.io/mamanakis/devcontainers-features/npm-package"
+    ]
+}

@@ -264,7 +264,11 @@ class OCIRegistry:
 
     @staticmethod
     def download_layer(
-        oci_input: str, layer_num: int, output_file: str | Path
+        oci_input: str,
+        layer_num: int,
+        output_file: str | Path,
+        *,
+        layer_digest: str | None = None,
     ) -> None:
         if isinstance(output_file, str):
             output_file = Path(output_file)
@@ -273,6 +277,10 @@ class OCIRegistry:
             raise ValueError(f"{output_file.as_posix()} already exists")
 
         output_file.parent.mkdir(parents=True, exist_ok=True)
+        # The caller may have selected a layer from an already-fetched manifest.
+        if layer_digest is not None:
+            OCIRegistry._stream_blob_to_file(oci_input, layer_digest, output_file)
+            return
 
         manifest = OCIRegistry.get_manifest(oci_input)
         layers = manifest["layers"]
@@ -299,7 +307,11 @@ class OCIRegistry:
 
     @staticmethod
     def download_and_extract_layer(
-        oci_input: str, output_dir: str | Path, layer_num: int
+        oci_input: str,
+        output_dir: str | Path,
+        layer_num: int,
+        *,
+        layer_digest: str | None = None,
     ) -> None:
         if isinstance(output_dir, str):
             output_dir = Path(output_dir)
@@ -315,7 +327,10 @@ class OCIRegistry:
         with tempfile.TemporaryDirectory() as download_dir:
             layer_file = Path(download_dir).joinpath("layer_file.tgz")
             OCIRegistry.download_layer(
-                oci_input=oci_input, layer_num=layer_num, output_file=layer_file
+                oci_input=oci_input,
+                layer_num=layer_num,
+                output_file=layer_file,
+                layer_digest=layer_digest,
             )
             with tarfile.open(layer_file, "r") as tar:
                 OCIRegistry._extract_tar_safely(tar, output_dir)
