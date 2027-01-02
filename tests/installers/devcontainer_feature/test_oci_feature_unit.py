@@ -103,6 +103,7 @@ def test_oci_feature_download_validates_target_and_single_layer(
             lambda _ref: {
                 "layers": [
                     {
+                        "digest": "sha256:feat",
                         "annotations": {
                             OCIFeature.DEVCONTAINER_FILE_NAME_ANNOTATION: "devcontainer-feature-demo.tgz"
                         }
@@ -113,10 +114,12 @@ def test_oci_feature_download_validates_target_and_single_layer(
     )
 
     def fake_download_layer(
-        oci_input: str, layer_num: int, output_file: str | Path
+        oci_input: str, layer_num: int, output_file: str | Path, *,
+        layer_digest: str | None = None,
     ) -> None:
         captured["oci_input"] = oci_input
         captured["layer_num"] = layer_num
+        captured["layer_digest"] = layer_digest
         captured["output_file"] = Path(output_file)
 
     monkeypatch.setattr(
@@ -129,6 +132,7 @@ def test_oci_feature_download_validates_target_and_single_layer(
     assert captured == {
         "oci_input": "ghcr.io/example/feature:1",
         "layer_num": 0,
+        "layer_digest": "sha256:feat",
         "output_file": out_dir / "devcontainer-feature-demo.tgz",
     }
 

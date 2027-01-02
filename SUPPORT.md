@@ -6,13 +6,13 @@
 
 - **Active Targets Only**: Supported Python minor versions and Linux container base images are defined in [`ci-targets.json`](ci-targets.json) and verified monthly against [`endoflife.date`](https://endoflife.date) by [`scripts/check_eol.py`](scripts/check_eol.py) (`.github/workflows/lifecycle-watch.yaml`).
 - **No End-of-Life (EOL) Maintenance**: Linux distributions, release cycles, and Python minor versions that have reached upstream End-of-Life are **not supported or maintained**. Issues reproducible only on EOL platforms are closed in favor of upgrading to an active LTS or stable cycle.
-- **Automated Target Upgrades**: Container targets approaching EOL (within `warn_days_before_eol` in `ci-targets.json`) are automatically bumped across workflows and test suites via `python3 scripts/check_eol.py --apply-upgrades`, and preflight checks enforce zero un-upgraded EOL targets via `python3 scripts/check_eol.py --fail-on-eol`.
+- **Lifecycle Review**: The monthly watchdog reports approaching EOL, unknown data, and image-reference drift. Apply a proposed image update locally with `python3 scripts/check_eol.py --apply-upgrades`, verify the image tags, and review the diff. Release preflight is `python3 scripts/check_eol.py --fail-on-eol`.
 
 ## Supported Platforms & Architectures
 
 | Dimension | Supported Scope |
 |---|---|
-| **Operating System** | Linux (`glibc` and `musl` container environments) |
+| **Operating System** | Linux (`glibc` and `musl` container environments); Alpine 3.23 is the musl build and smoke-test baseline |
 | **Release Binary Architectures** | `x86_64` (`amd64`) and `aarch64` (`arm64`) across `unknown-linux-gnu` and `unknown-linux-musl` |
 | **Source Python Versions** | Active Python minor cycles listed in [`ci-targets.json`](ci-targets.json) (`>=3.12`) |
 | **Package Manager Families** | `pkg` (auto-dispatch), `apt-get` / `apt` / `aptitude` (Debian/Ubuntu), `apk` (Alpine/Wolfi), `dnf` (RHEL/Fedora/Alma/Rocky/Amazon/Azure Linux/Photon), `pacman` (Arch/Manjaro), `zypper` (openSUSE/SLES) |

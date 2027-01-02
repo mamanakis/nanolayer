@@ -52,7 +52,8 @@ class OCIFeature:
 
         manifest = OCIRegistry.get_manifest(oci_feature_ref)
         layer_idx = OCIFeature._select_feature_layer_index(manifest)
-        annotations = manifest["layers"][layer_idx].get("annotations") or {}
+        layer = manifest["layers"][layer_idx]
+        annotations = layer.get("annotations") or {}
         file_name = annotations.get(
             OCIFeature.DEVCONTAINER_FILE_NAME_ANNOTATION,
             "devcontainer-feature.tgz",
@@ -64,6 +65,7 @@ class OCIFeature:
             oci_input=oci_feature_ref,
             layer_num=layer_idx,
             output_file=file_location,
+            layer_digest=layer["digest"],
         )
 
         return file_location.as_posix()
@@ -72,8 +74,13 @@ class OCIFeature:
     def download_and_extract(
         oci_feature_ref: str, output_dir: Union[str, Path]
     ) -> None:
+        manifest = OCIRegistry.get_manifest(oci_feature_ref)
+        layer_idx = OCIFeature._select_feature_layer_index(manifest)
         OCIRegistry.download_and_extract_layer(
-            oci_input=oci_feature_ref, layer_num=0, output_dir=output_dir
+            oci_input=oci_feature_ref,
+            layer_num=layer_idx,
+            output_dir=output_dir,
+            layer_digest=manifest["layers"][layer_idx]["digest"],
         )
 
     @staticmethod

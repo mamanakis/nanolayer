@@ -44,7 +44,7 @@ Load the matching skill under `.agents/skills/` before starting specialized work
 
 1. **GitHub Releases Only (No PyPI)**: `nanolayer` ships standalone Linux binaries (`x86_64` & `aarch64` across `gnu` & `musl`) + `SHA256SUMS` + SLSA build provenance attestations exclusively via `.github/workflows/release-binaries.yaml` (`mamanakis/nanolayer`). Never re-introduce `.github/workflows/python-publish.yaml`, `twine`, or `pypiserver`.
 2. **LF Line Endings on Shell Scripts**: `scripts/build_binary.sh`, `.devcontainer/setup.sh`, and `docs/templates/*/*.sh` **must** retain LF (`\n`) line endings—even when edited on Windows. `scripts/check_eol.py` and `scripts/relocate_repo.py` write LF-normalized text for the same reason.
-3. **SHA-Pinned GitHub Actions**: Every `uses:` reference in `.github/workflows/*.yaml` (except local `./` actions) must be pinned to a full 40-character commit SHA with a `# vX.Y.Z` trailing comment (`pinact run --check` enforces this on PRs).
+3. **SHA-Pinned GitHub Actions**: Every `uses:` reference in `.github/workflows/*.yaml` (except local `./` actions) must be pinned to a full 40-character commit SHA with a `# vX.Y.Z` trailing comment (the offline readiness tests enforce this on PRs).
 4. **Target & Dependency Synchronization**:
    - Container tags in `ci-targets.json` must match every file listed in their `sync_files` array.
    - `[project.optional-dependencies].dev` and `[dependency-groups].dev` in `pyproject.toml` must stay aligned.

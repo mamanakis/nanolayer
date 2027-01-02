@@ -2,8 +2,10 @@
 
 import os
 import shlex
+import subprocess
 import tempfile
 import warnings
+from collections import Counter
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
@@ -41,6 +43,29 @@ def clean_apt_packages(packages: list[str]) -> list[str]:
     return ["|".join(spec) for spec in specs]
 
 
+def _apt_output(*argv: str) -> str:
+    return subprocess.check_output(
+        argv, text=True, env={**os.environ, "LC_ALL": "C"}
+    )
+
+
+def _installed_packages() -> set[str]:
+    output = _apt_output("dpkg-query", "-W", "-f=${db:Status-Status}\t${binary:Package}\n")
+    return {
+        line.split("\t", 1)[1]
+        for line in output.splitlines()
+        if line.startswith("installed\t")
+    }
+
+
+def _planned_removals(output: str) -> set[str]:
+    return {
+        line.split()[1]
+        for line in output.splitlines()
+        if line.startswith(("Remv ", "Purg "))
+    }
+
+
 class AptInstallSession:
     def __init__(
         self,
@@ -55,7 +80,7 @@ class AptInstallSession:
         self.clean_cache = clean_cache
         self.preserve_apt_list = preserve_apt_list
         self._added_ppas: list[str] = []
-        self._temporary_packages: list[str] = []
+        self._temporary_packages: set[str] = set()
 
     @staticmethod
     def _is_apt_candidate_available(candidate: str) -> bool:
@@ -75,12 +100,47 @@ class AptInstallSession:
     def ensure_temporary_package(
         self, package: str, *, no_install_recommends: bool = False
     ) -> None:
-        name = shlex.quote(package)
-        if Invoker.invoke(f"dpkg -s {name}", raise_on_failure=False) == 0:
+        before = _installed_packages()
+        if package.partition("=")[0] in before:
             return
         flags = " --no-install-recommends" if no_install_recommends else ""
-        Invoker.invoke_with_transient_retry(f"apt-get install -y{flags} {name}")
-        self._temporary_packages.append(name)
+        name = shlex.quote(package)
+        # Auto-mark newly installed helpers so APT can keep any that the
+        # permanent install still needs. The journal also includes new deps.
+        try:
+            Invoker.invoke_with_transient_retry(
+                f"apt-get install -y{flags} --mark-auto {name}"
+            )
+        except Exception as exc:
+            try:
+                self._temporary_packages.update(_installed_packages() - before)
+            except Exception as probe_error:
+                exc.add_note(f"Could not read APT package state: {probe_error}")
+            raise
+        self._temporary_packages.update(_installed_packages() - before)
+
+    def _purge_temporary_packages(self) -> None:
+        if not self._temporary_packages:
+            return
+        # Autoremove is only a query. Never run it as a mutating command.
+        eligible = _planned_removals(_apt_output("apt-get", "-s", "autoremove", "--purge"))
+        installed = _installed_packages()
+        allowed = self._temporary_packages & installed
+        # APT can omit the native arch qualifier that dpkg uses for Multi-Arch
+        # packages. Accept an unqualified name only if it maps to one package.
+        base_counts = Counter(name.partition(":")[0] for name in installed)
+        bare_names = {pkg.partition(":")[0] for pkg in allowed}
+        allowed.update(name for name in bare_names if base_counts[name] == 1)
+        packages = sorted(eligible & allowed)
+        if not packages:
+            return
+        args = ("-o", "APT::Get::AutomaticRemove=false", "purge", *packages)
+        plan = _apt_output("apt-get", "-s", *args)
+        if _planned_removals(plan) != set(packages) or any(
+            line.startswith(("Inst ", "Conf ")) for line in plan.splitlines()
+        ):
+            raise RuntimeError("APT refused scoped cleanup: explicit purge plan changed")
+        Invoker.invoke(shlex.join(("apt-get", "-y", *args)))
 
     def ensure_ephemeral_packages(
         self,
@@ -154,23 +214,28 @@ class AptInstallSession:
             )
         if self.clean_cache:
             commands.append(self.clean_command)
-        commands.extend(
-            f"apt-get -y purge {package} --auto-remove"
-            for package in reversed(self._temporary_packages)
-        )
-        if self.preserve_apt_list:
-            if backup is not None:
-                commands.append(
-                    f"rm -rf -- {APT_LISTS_DIR} && mv -- {shlex.quote(str(backup))} {APT_LISTS_DIR}"
-                )
-            elif not lists_existed and Path(APT_LISTS_DIR).exists():
-                commands.append(f"rm -rf -- {APT_LISTS_DIR}")
         failures: list[Exception] = []
-        for command in commands:
+
+        def run_cleanup(command: str) -> None:
             try:
                 Invoker.invoke(command)
             except Exception as exc:
                 failures.append(exc)
+
+        for command in commands:
+            run_cleanup(command)
+        try:
+            self._purge_temporary_packages()
+        except Exception as exc:
+            failures.append(exc)
+
+        if self.preserve_apt_list:
+            if backup is not None:
+                run_cleanup(
+                    f"rm -rf -- {APT_LISTS_DIR} && mv -- {shlex.quote(str(backup))} {APT_LISTS_DIR}"
+                )
+            elif not lists_existed and Path(APT_LISTS_DIR).exists():
+                run_cleanup(f"rm -rf -- {APT_LISTS_DIR}")
         return failures
 
 
@@ -228,9 +293,13 @@ def apt_install_session(
             install_error = exc
             raise
         finally:
+            failures: list[Exception] = []
             if retry_conf is not None:
-                retry_conf.unlink(missing_ok=True)
-            failures = session.cleanup(backup, lists_existed=lists_existed)
+                try:
+                    retry_conf.unlink(missing_ok=True)
+                except OSError as exc:
+                    failures.append(exc)
+            failures.extend(session.cleanup(backup, lists_existed=lists_existed))
             if failures and install_error is None:
                 raise ExceptionGroup("APT cleanup failed", failures)
             if install_error is not None:

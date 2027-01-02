@@ -33,13 +33,13 @@ jobs:
             container: "quay.io/pypa/manylinux_2_28_x86_64"
           - triple_target: "x86_64-unknown-linux-musl"
             runner: "ubuntu-24.04"
-            container: "python:3.14-alpine"
+            container: "python:3.14-alpine3.23"
           - triple_target: "aarch64-unknown-linux-gnu"
             runner: "ubuntu-24.04-arm"
             container: "quay.io/pypa/manylinux_2_28_aarch64"
           - triple_target: "aarch64-unknown-linux-musl"
             runner: "ubuntu-24.04-arm"
-            container: "python:3.14-alpine"
+            container: "python:3.14-alpine3.23"
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -74,13 +74,13 @@ jobs:
             smoke_image: "ubuntu:24.04"
           - triple_target: "x86_64-unknown-linux-musl"
             runner: "ubuntu-24.04"
-            smoke_image: "alpine:3.21"
+            smoke_image: "alpine:3.23"
           - triple_target: "aarch64-unknown-linux-gnu"
             runner: "ubuntu-24.04-arm"
             smoke_image: "debian:bookworm-slim"
           - triple_target: "aarch64-unknown-linux-musl"
             runner: "ubuntu-24.04-arm"
-            smoke_image: "alpine:3.21"
+            smoke_image: "alpine:3.23"
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -113,7 +113,7 @@ jobs:
   publish-release:
     name: Publish GitHub Release
     needs: [build, smoke-test]
-    if: startsWith(github.ref, 'refs/tags/')
+    if: github.event_name == 'push' && !github.event.deleted && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write

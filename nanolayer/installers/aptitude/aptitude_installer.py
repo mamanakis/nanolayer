@@ -62,5 +62,5 @@ class AptitudeInstaller:
             if resolved_packages:
                 package_args = shlex.join(resolved_packages)
                 Invoker.invoke_with_transient_retry(
-                    f"aptitude install -y {package_args}"
+                    f"aptitude -o Aptitude::Delete-Unused=false install -y {package_args}"
                 )

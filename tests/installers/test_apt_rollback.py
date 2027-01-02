@@ -3,6 +3,9 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from apt_test_state import FakeAptState
+
+from nanolayer.installers import apt_common
 from nanolayer.installers.apt.apt_installer import AptInstaller
 from nanolayer.installers.apt_get.apt_get_installer import AptGetInstaller
 from nanolayer.installers.aptitude.aptitude_installer import AptitudeInstaller
@@ -15,14 +18,16 @@ FIRST_PPA = "add-apt-repository -y --no-update ppa:example/first"
 SECOND_PPA = "add-apt-repository -y --no-update ppa:example/second"
 REMOVE_FIRST_PPA = "add-apt-repository -y --no-update --remove ppa:example/first"
 REMOVE_SECOND_PPA = "add-apt-repository -y --no-update --remove ppa:example/second"
-PURGE_SUPPORT = "apt-get -y purge software-properties-common --auto-remove"
-PURGE_APTITUDE = "apt-get -y purge aptitude --auto-remove"
+PURGE_SUPPORT = "apt-get -y -o APT::Get::AutomaticRemove=false purge software-properties-common"
+PURGE_APTITUDE = "apt-get -y -o APT::Get::AutomaticRemove=false purge aptitude"
 
 
 class TestAptRollback(unittest.TestCase):
     def setUp(self) -> None:
         self.commands: list[str] = []
-        self.installed: set[str] = set()
+        self.state = FakeAptState()
+        self.enterContext(patch.object(apt_common, "_apt_output", self.state.output))
+        self.enterContext(patch.object(apt_common, "_write_apt_retry_config", return_value=None))
         self.errors: dict[str, Exception] = {}
         self.fail_backup = False
         self.fail_on_update_number: int | None = None
@@ -63,9 +68,7 @@ class TestAptRollback(unittest.TestCase):
                 raise RuntimeError("index refresh failed")
         if command in self.errors:
             raise self.errors[command]
-        if command.startswith("dpkg -s "):
-            self.assertFalse(raise_on_failure)
-            return int(command.removeprefix("dpkg -s ") not in self.installed)
+        self.state.observe_success(command)
         return 0
 
     def _assert_partial_ppa_rollback(self, installer: Any, clean: str) -> None:
@@ -82,8 +85,11 @@ class TestAptRollback(unittest.TestCase):
         self.assertNotIn(REMOVE_SECOND_PPA, self.commands)
         self.assertIn(REMOVE_FIRST_PPA, self.commands)
         self.assertIn(clean, self.commands)
-        self.assertIn(PURGE_SUPPORT, self.commands)
-        self.assertEqual(PURGE_APTITUDE in self.commands, installer is AptitudeInstaller)
+        expected = (
+            f"{PURGE_APTITUDE} software-properties-common"
+            if installer is AptitudeInstaller else PURGE_SUPPORT
+        )
+        self.assertIn(expected, self.commands)
         self.assertTrue(self.commands[-1].startswith(RESTORE_PREFIX))
 
     def test_partial_ppa_setup_is_rolled_back_for_apt(self) -> None:
@@ -106,7 +112,7 @@ class TestAptRollback(unittest.TestCase):
         self.assertTrue(self.commands[-1].startswith(RESTORE_PREFIX))
 
     def test_failed_second_helper_install_purges_first_helper(self) -> None:
-        self.errors = {"apt-get install -y python3-launchpadlib": RuntimeError("helper failed")}
+        self.errors = {"apt-get install -y --mark-auto python3-launchpadlib": RuntimeError("helper failed")}
         with patch.object(
             LinuxInformationDesk,
             "get_release_id",
@@ -118,7 +124,7 @@ class TestAptRollback(unittest.TestCase):
                 )
 
         self.assertIn(PURGE_SUPPORT, self.commands)
-        self.assertNotIn("apt-get -y purge python3-launchpadlib --auto-remove", self.commands)
+        self.assertNotIn("apt-get -y -o APT::Get::AutomaticRemove=false purge python3-launchpadlib", self.commands)
         self.assertNotIn(FIRST_PPA, self.commands)
         self.assertTrue(self.commands[-1].startswith(RESTORE_PREFIX))
 
@@ -147,7 +153,7 @@ class TestAptRollback(unittest.TestCase):
     def test_successful_install_reports_cleanup_failure_and_attempts_restore(self) -> None:
         cleanup_error = RuntimeError("archive cleaning failed")
         self.errors = {"apt-get clean": cleanup_error}
-        self.installed.add("software-properties-common")
+        self.state.installed.add("software-properties-common")
 
         with self.assertRaises(ExceptionGroup) as actual:
             AptGetInstaller.install(["jq"], ppas=["example/first"])
@@ -162,3 +168,45 @@ class TestAptRollback(unittest.TestCase):
             AptitudeInstaller.install(["jq"])
         self.assertEqual(len(self.commands), 1)
         self.assertTrue(self.commands[0].startswith(BACKUP_PREFIX))
+
+    def test_retry_config_unlink_failure_does_not_skip_cleanup(self) -> None:
+        from tempfile import TemporaryDirectory
+
+        primary = RuntimeError("package install failed")
+        self.errors = {"apt-get install -y --no-install-recommends jq": primary}
+        with TemporaryDirectory() as directory:
+            retry = Path(directory, "retry-config")
+            original_unlink = Path.unlink
+
+            def unlink(path: Path, missing_ok: bool = False) -> None:
+                if path == retry:
+                    raise PermissionError("retry config could not be removed")
+                original_unlink(path, missing_ok=missing_ok)
+
+            with (
+                patch.object(apt_common, "_write_apt_retry_config", return_value=retry),
+                patch.object(Path, "unlink", unlink),
+                self.assertRaises(RuntimeError) as actual,
+            ):
+                AptGetInstaller.install(["jq"], ppas=["example/first"])
+        self.assertIs(actual.exception, primary)
+        self.assertIn("APT cleanup also failed: retry config could not be removed", primary.__notes__)
+        self.assertIn(REMOVE_FIRST_PPA, self.commands)
+        self.assertIn(PURGE_SUPPORT, self.commands)
+        self.assertTrue(self.commands[-1].startswith(RESTORE_PREFIX))
+
+    def test_scoped_purge_refuses_collateral_changes(self) -> None:
+        session = apt_common.AptInstallSession("apt-get clean", preserve_apt_list=False)
+        session.ensure_temporary_package("helper")
+        self.state.installed.add("permanent")
+        original = self.state.output
+
+        def output(*argv: str) -> str:
+            plan = original(*argv)
+            return plan + "Purg permanent [1]\n" if argv[4:5] == ("purge",) else plan
+
+        with patch.object(apt_common, "_apt_output", side_effect=output):
+            failures = session.cleanup()
+        self.assertEqual(len(failures), 1)
+        self.assertIn("explicit purge plan changed", str(failures[0]))
+        self.assertEqual(self.state.installed, {"permanent", "helper"})

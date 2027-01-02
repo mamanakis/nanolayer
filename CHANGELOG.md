@@ -43,7 +43,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Supply-Chain Provenance, Lifecycle Governance & Agent Playbooks**:
   - Published 4 standalone PyInstaller `--onefile` Linux binaries (`x86_64` & `aarch64` across `unknown-linux-gnu` and `unknown-linux-musl`) with `SHA256SUMS` and SLSA build provenance attestations (`actions/attest-build-provenance`).
   - Added `ci-targets.json`, `scripts/check_eol.py` (`--apply-upgrades`, `--upgrade-newer`, `--fail-on-eol`), `.github/workflows/lifecycle-watch.yaml`, `SUPPORT.md` (strict non-EOL policy), `MAINTAINING.md`, and `scripts/relocate_repo.py` (`--status`, `--dry-run`, `--check`).
-  - Added SHA-pinned GitHub Actions enforcement (`pinact.yaml`), grouped Dependabot updates, a Trivy `CRITICAL` runtime-dependency CI gate, native `ubuntu-24.04-arm` CI runners with Buildx GHA layer caching, and modular AI agent playbooks (`AGENTS.md` + `.agents/skills/*/SKILL.md`).
+  - Added offline SHA-pinned GitHub Actions enforcement, grouped Dependabot updates, a Trivy `CRITICAL` runtime-dependency CI gate, native `ubuntu-24.04-arm` CI runners with Buildx GHA layer caching, and modular AI agent playbooks (`AGENTS.md` + `.agents/skills/*/SKILL.md`).
 
 ### Changed
 

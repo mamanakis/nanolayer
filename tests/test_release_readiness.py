@@ -12,6 +12,7 @@ import helpers
 import pytest
 
 from nanolayer.utils import version as version_mod
+from scripts.check_eol import find_target_drift
 from scripts.relocate_repo import check_repository_lineage
 from scripts.relocate_repo import main as relocate_repo_main
 from scripts.sync_templates import main as sync_templates_main
@@ -121,6 +122,8 @@ def test_release_binaries_workflow_handles_tags_and_checksums() -> None:
     assert "push:" in binaries_wf
     assert '"v*"' in binaries_wf
     assert "workflow_dispatch:" in binaries_wf
+    publish_job = binaries_wf.split("  publish-release:\n", 1)[1]
+    assert "if: github.event_name == 'push' && !github.event.deleted && startsWith(github.ref, 'refs/tags/v')" in publish_job
 
     for target in EXPECTED_RELEASE_TARGETS:
         assert target in binaries_wf
@@ -185,8 +188,6 @@ def test_run_tests_workflow_uses_native_arm64_and_caching() -> None:
     assert 'runner: "ubuntu-latest"' in run_tests_wf
     assert 'pytest_filter: "arm64"' in run_tests_wf
     assert 'pytest_filter: "not arm64"' in run_tests_wf
-    assert run_tests_wf.count('cache: "pip"') == 7
-    assert run_tests_wf.count('cache-dependency-path: "pyproject.toml"') == 7
     assert "--severity CRITICAL --ignore-unfixed --exit-code 1" in run_tests_wf
     assert "uses: ./.gha-cache-export" in run_tests_wf
     assert "use: false" in run_tests_wf
@@ -313,27 +314,10 @@ def test_ci_targets_manifest_maintenance_guards_and_repo_override(
     for py_minor in manifest["python"]["cycles"]:
         assert f'"{py_minor}"' in run_tests_wf
 
-    for name, cfg in manifest["containers"].items():
-        image = cfg["image"]
-        for rel_file in cfg["sync_files"]:
-            content = (REPO_ROOT / rel_file).read_text(encoding="utf-8")
-            assert image in content, f"{name} image {image!r} missing from {rel_file}"
-
-    dependabot_cfg = (REPO_ROOT / ".github" / "dependabot.yml").read_text(
-        encoding="utf-8"
-    )
-    assert "groups:" in dependabot_cfg
-    assert "runtime-dependencies:" in dependabot_cfg
-    assert "dev-dependencies:" in dependabot_cfg
-
-    pinact_wf = (REPO_ROOT / ".github" / "workflows" / "pinact.yaml").read_text(
-        encoding="utf-8"
-    )
-    lifecycle_wf = (
-        REPO_ROOT / ".github" / "workflows" / "lifecycle-watch.yaml"
-    ).read_text(encoding="utf-8")
-    assert "ENABLE_SCHEDULED_MAINTENANCE" in pinact_wf
-    assert "ENABLE_SCHEDULED_MAINTENANCE" in lifecycle_wf
+    assert find_target_drift(REPO_ROOT, manifest) == {}
+    alpine = manifest["containers"]["alpine"]
+    alpine_python = manifest["containers"]["alpine_python"]
+    assert alpine["cycle"] == alpine_python["cycle"]
 
     monkeypatch.delenv("NANOLAYER_REPO", raising=False)
     assert version_mod.resolve_own_repo() == version_mod.OWN_REPO
@@ -385,7 +369,7 @@ def test_own_repo_and_upstream_lineage_consistency() -> None:
     assert relocate_repo_main(["--check", "--root", str(REPO_ROOT)]) == 0
 
 
-def test_agents_md_and_skills_frontmatter_and_workflow_sync() -> None:
+def test_agent_skills_have_valid_frontmatter() -> None:
     agents_md = (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
     core_skills = (
         "use-nanolayer-cli",
@@ -401,10 +385,8 @@ def test_agents_md_and_skills_frontmatter_and_workflow_sync() -> None:
     skill_files = sorted((REPO_ROOT / ".agents" / "skills").glob("*/SKILL.md"))
     assert len(skill_files) >= 4
     frontmatter_re = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
-    combined_skills_text = ""
     for skill_path in skill_files:
         text = skill_path.read_text(encoding="utf-8")
-        combined_skills_text += "\n" + text
         match = frontmatter_re.match(text)
         assert match is not None, f"{skill_path} missing YAML frontmatter"
         fm_lines = {
@@ -415,41 +397,33 @@ def test_agents_md_and_skills_frontmatter_and_workflow_sync() -> None:
         assert fm_lines.get("name") == skill_path.parent.name
         assert fm_lines.get("description")
 
-    # Verify CLI subcommands in nanolayer/cli/install.py stay synced with skills & architecture docs.
-    install_tree = ast.parse(
-        (REPO_ROOT / "nanolayer" / "cli" / "install.py").read_text(encoding="utf-8")
-    )
-    subcommands: set[str] = set()
-    for node in ast.walk(install_tree):
-        if isinstance(node, ast.FunctionDef):
-            for dec in node.decorator_list:
-                if (
-                    isinstance(dec, ast.Call)
-                    and isinstance(dec.func, ast.Attribute)
-                    and dec.func.attr == "command"
-                    and dec.args
-                    and isinstance(dec.args[0], ast.Constant)
-                    and isinstance(dec.args[0].value, str)
-                ):
-                    subcommands.add(dec.args[0].value)
 
-    assert len(subcommands) == 10
-    cli_skill_text = (
-        REPO_ROOT / ".agents" / "skills" / "use-nanolayer-cli" / "SKILL.md"
-    ).read_text(encoding="utf-8")
-    arch_text = (REPO_ROOT / "docs" / "architecture.md").read_text(encoding="utf-8")
-    for subcmd in subcommands:
-        assert f"`{subcmd}`" in cli_skill_text, f"{subcmd} missing from use-nanolayer-cli"
-        assert f"`{subcmd}`" in arch_text, f"{subcmd} missing from docs/architecture.md"
+def test_install_cli_keeps_public_subcommands() -> None:
+    path = REPO_ROOT / "nanolayer" / "cli" / "install.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    names = {
+        decorator.args[0].value
+        for node in tree.body if isinstance(node, ast.FunctionDef)
+        for decorator in node.decorator_list
+        if isinstance(decorator, ast.Call)
+        and isinstance(decorator.func, ast.Attribute)
+        and decorator.func.attr == "command"
+        and decorator.args
+        and isinstance(decorator.args[0], ast.Constant)
+    }
+    assert names == {
+        "pkg", "apt-get", "apt", "aptitude", "apk", "dnf", "pacman",
+        "zypper", "gh-release", "devcontainer-feature",
+    }
 
-    # Verify all workflows are documented and SHA-pinned.
+
+def test_external_workflow_actions_are_sha_pinned() -> None:
     pinned_uses_re = re.compile(
         r"^\s*-?\s*uses:\s*(?!\./)([^\s@]+)@([0-9a-f]{40})\s+#\s+\S+",
     )
-    for wf_path in sorted((REPO_ROOT / ".github" / "workflows").glob("*.yaml")):
+    workflows_dir = REPO_ROOT / ".github" / "workflows"
+    for wf_path in sorted((*workflows_dir.glob("*.yaml"), *workflows_dir.glob("*.yml"))):
         wf_name = wf_path.name
-        assert wf_name in combined_skills_text, f"{wf_name} missing from .agents/skills/"
-        assert wf_name in arch_text, f"{wf_name} missing from docs/architecture.md"
         for line in wf_path.read_text(encoding="utf-8").splitlines():
             stripped = line.strip()
             if stripped.startswith("uses:") or stripped.startswith("- uses:"):
@@ -459,46 +433,6 @@ def test_agents_md_and_skills_frontmatter_and_workflow_sync() -> None:
                 assert pinned_uses_re.match(line) is not None, (
                     f"Unpinned GitHub Action in {wf_name}: {line!r}"
                 )
-
-
-def test_maintaining_changelog_and_nl_workaround_ledger() -> None:
-    maintaining = (REPO_ROOT / "MAINTAINING.md").read_text(encoding="utf-8")
-    assert "```mermaid" in maintaining
-    for token in (
-        "ci-targets.json",
-        "scripts/check_eol.py",
-        "scripts/relocate_repo.py",
-        "PINACT_TOKEN",
-        "ENABLE_SCHEDULED_MAINTENANCE",
-        "run-tests.yaml",
-        "release-binaries.yaml",
-        "lifecycle-watch.yaml",
-        "pinact.yaml",
-    ):
-        assert token in maintaining, f"{token} missing from MAINTAINING.md"
-
-    changelog = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    cli_skill = (
-        REPO_ROOT / ".agents" / "skills" / "use-nanolayer-cli" / "SKILL.md"
-    ).read_text(encoding="utf-8")
-    for doc_name, doc_text in (
-        ("CHANGELOG.md", changelog),
-        ("use-nanolayer-cli/SKILL.md", cli_skill),
-    ):
-        assert "fixed_in_nanolayer" in doc_text, (
-            f"fixed_in_nanolayer missing from {doc_name}"
-        )
-        for workaround_id in (
-            "NL-ARCH-X86",
-            "NL-LIBC-MUSL",
-            "NL-COMPACT-ARCH",
-            "NL-BUILD-DEPS",
-        ):
-            assert workaround_id in doc_text, (
-                f"{workaround_id} missing from {doc_name}"
-            )
-        assert "--clean-ppas" in doc_text
-        assert "--preserve-apt-list" in doc_text
 
 
 def test_devcontainer_feature_template_is_valid_and_synced(

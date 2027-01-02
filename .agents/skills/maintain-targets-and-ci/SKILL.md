@@ -1,6 +1,6 @@
 ---
 name: maintain-targets-and-ci
-description: Maintenance playbook for updating OS/Python targets (ci-targets.json & scripts/check_eol.py), GitHub Actions workflows, SHA-pinning via pinact, Dependabot groups, and pyproject.toml dependencies without breaking static readiness guards.
+description: Maintenance playbook for updating OS/Python targets (ci-targets.json & scripts/check_eol.py), GitHub Actions workflows, offline SHA-pin checks, Dependabot groups, and pyproject.toml dependencies without breaking static readiness guards.
 ---
 
 # Repository Upkeep, Lifecycle Targets & CI Maintenance
@@ -11,10 +11,7 @@ Use this skill when updating Python versions, container base images, dependencie
 
 `ci-targets.json` is the single source of truth for supported Python minor cycles and container base images used across CI and integration/smoke tests.
 
-- **Automated monthly check**: `.github/workflows/lifecycle-watch.yaml` runs `scripts/check_eol.py --apply-upgrades` on the 1st of each month against the `endoflife.date` API.
-  - Container targets within `warn_days_before_eol` (90 days) are bumped automatically in `ci-targets.json` and across every file listed in each target's `sync_files` array (preserving LF line endings).
-  - Ubuntu upgrades honor `"lts_only": true`; Debian upgrades render `{codename_lower}` (e.g., `debian:bookworm-slim` -> `debian:trixie-slim`).
-  - Python EOL warnings open/update a tracking issue rather than silently dropping a Python minor version.
+- **Monthly review**: `.github/workflows/lifecycle-watch.yaml` reports approaching EOL, unknown cycles, and declared image drift. It opens or updates one issue when needed and never writes branches. Verify available tags and review upgrades locally.
 - **Manual dry-run or proactive upgrade**:
   ```bash
   # Dry-run report only
@@ -23,7 +20,8 @@ Use this skill when updating Python versions, container base images, dependencie
   # Apply EOL-window upgrades (or add --upgrade-newer for newer active LTS/stable cycles)
   python3 scripts/check_eol.py --apply-upgrades
 
-  # Release/CI preflight gate: fail non-zero if any un-upgraded EOL target remains (per SUPPORT.md)
+  # Offline drift check, then release preflight (also rejects unresolved EOL or unknown data)
+  python3 scripts/check_eol.py --check-sync
   python3 scripts/check_eol.py --fail-on-eol
   ```
 - **Adding or changing a container image manually**:
@@ -35,15 +33,13 @@ Use this skill when updating Python versions, container base images, dependencie
 
 `tests/test_release_readiness.py` statically inspects workflow files. Keep these invariants intact whenever modifying workflows:
 
-1. **SHA-Pin All Third-Party Actions (`pinact.yaml`)**:
-   - Every external `uses:` step in `.github/workflows/*.yaml` must use a full 40-char commit SHA (e.g., `uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1`).
-   - Run `pinact run --check` (or `pinact run -u` to update) when editing workflows; PRs touching `.github/workflows/**` trigger the `check-pinned` job.
-   - Pushing automated PRs that touch `.github/workflows/**` from scheduled jobs (`pinact.yaml`, `lifecycle-watch.yaml`) requires the `PINACT_TOKEN` repository secret. Both scheduled jobs honor the `ENABLE_SCHEDULED_MAINTENANCE` repository variable (`!= 'false'`).
-2. **`run-tests.yaml` Exact Assertions**:
-   - Never add `docker/setup-qemu-action`; ARM64 tests run natively on `ubuntu-24.04-arm` (`pytest_filter: "arm64"`) and AMD64 tests run on `ubuntu-latest` (`pytest_filter: "not arm64"`).
-   - `test_run_tests_workflow_uses_native_arm64_and_caching` asserts the **exact count** of pip-cached `actions/setup-python` steps (`cache: "pip"` == `7` and `cache-dependency-path: "pyproject.toml"` == `7`). If you add or remove a Python job in `run-tests.yaml`, enable pip caching on it **and** update the count assertion in `tests/test_release_readiness.py` in the same commit.
-   - Keep `tests/installers/{apk,apt_get}` and `tests/installers/gh_release` containing at least one `linux/arm64` test case so neither ARM64 matrix leg exits with 0 collected tests (pytest exit code 5).
-3. **`release-binaries.yaml` Exact Assertions**:
+1. **SHA-Pin All Third-Party Actions**:
+   - Use a full 40-character SHA with a version comment. Grouped Dependabot owns Action updates; `test_release_readiness.py` verifies pins offline. No personal access token is required.
+2. **Native CI coverage**:
+   - Keep amd64 and arm64 integration coverage on PRs and manual runs; don't rerun the live matrix by default after merge. Keep one native GNU release-builder smoke on relevant PRs.
+   - Keep at least one `linux/arm64` case in each of the two integration shards so neither collects zero tests.
+3. **`release-binaries.yaml` Release Contract**:
+   - Manual runs build and smoke-test but never publish; publishing requires a release-tag push.
    - Must trigger on `push.tags: ["v*"]` and `workflow_dispatch`, build all 4 `EXPECTED_RELEASE_TARGETS`, generate and verify `SHA256SUMS` (`sha256sum -c SHA256SUMS`), attest build provenance via `actions/attest-build-provenance` (`id-token: write`, `attestations: write`) before `softprops/action-gh-release`, and set `prerelease: ${{ contains(github.ref_name, '-') }}` and `generate_release_notes: true`.
    - Never create `.github/workflows/python-publish.yaml`.
 

@@ -243,3 +243,48 @@ def test_check_eol_fail_on_eol_enforces_strict_non_eol_policy(
         )
         == 0
     )
+
+
+def test_lifecycle_unknown_and_drift_are_actionable_and_block_updates(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    check_eol = _load_check_eol_module()
+    manifest_path = tmp_path / "ci-targets.json"
+    manifest = {
+        "python": {"cycles": ["3.12", "3.14"]},
+        "containers": {
+            "debian": {
+                "product": "debian",
+                "cycle": "12",
+                "image": "debian:bookworm-slim",
+                "image_template": "debian:{codename_lower}-slim",
+                "sync_files": ["release.yaml", "build.sh"],
+            }
+        },
+    }
+    manifest_path.write_text(json.dumps(manifest))
+    expected = ("debian:bookworm-slim\n", manifest_path.read_bytes())
+    release = tmp_path / "release.yaml"
+    release.write_text(expected[0])
+    data = {
+        "python": [{"cycle": "3.14", "eol": False}],
+        "debian": [
+            {"cycle": "12", "eol": True},
+            {"cycle": "13", "eol": False, "codename": "Trixie"},
+        ],
+    }
+    monkeypatch.setattr(check_eol, "fetch_product_cycles", data.__getitem__)
+    args = ["--manifest", str(manifest_path)]
+    assert check_eol.main([*args, "--check-sync"]) == 1
+    assert check_eol.main([*args, "--apply-upgrades"]) == 1
+    assert (release.read_text(), manifest_path.read_bytes()) == expected
+
+    (tmp_path / "build.sh").write_text(expected[0])
+    report = check_eol.run_lifecycle_check(tmp_path, manifest_path)
+    assert report["status"] == "attention_needed"
+    assert {(item["target"], item["status"]) for item in report["alerts"]} == {
+        ("python:3.12", "unknown"), ("debian", "eol")
+    }
+    assert check_eol.main([*args, "--check-sync"]) == 0
+    assert check_eol.main([*args, "--apply-upgrades", "--fail-on-eol"]) == 1
+    assert release.read_text() == "debian:trixie-slim\n"

@@ -396,9 +396,19 @@ class GHReleaseInstaller:
                     logger.info(
                         "asset recognized as a %s file", compressed_file.mime_type
                     )
-                    with compressed_file, open(final_binary_locations[0], "wb") as f:
-                        shutil.copyfileobj(compressed_file.accessor, f)
-                    temp_asset_path.unlink(missing_ok=True)
+                    destination = final_binary_locations[0]
+                    fd, staged_name = tempfile.mkstemp(
+                        prefix=f".{destination.name}.", dir=destination.parent
+                    )
+                    staged = Path(staged_name)
+                    try:
+                        with os.fdopen(fd, "wb") as f, compressed_file:
+                            shutil.copyfileobj(compressed_file.accessor, f)
+                        cls._recursive_chmod(staged, cls.BIN_PERMISSIONS)
+                        staged.replace(destination)
+                    finally:
+                        staged.unlink(missing_ok=True)
+                    return
 
                 cls._recursive_chmod(final_binary_locations[0], cls.BIN_PERMISSIONS)
 
