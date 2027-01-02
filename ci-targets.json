@@ -35,9 +35,9 @@
     },
     "alpine": {
       "product": "alpine",
-      "cycle": "3.21",
+      "cycle": "3.25",
       "lts_only": false,
-      "image": "alpine:3.21",
+      "image": "alpine:3.25",
       "image_template": "alpine:{cycle}",
       "sync_files": [
         ".github/workflows/release-binaries.yaml"
@@ -65,9 +65,9 @@
     },
     "opensuse": {
       "product": "opensuse",
-      "cycle": "15.6",
+      "cycle": "16.1",
       "lts_only": false,
-      "image": "opensuse/leap:15.6",
+      "image": "opensuse/leap:16.1",
       "image_template": "opensuse/leap:{cycle}",
       "sync_files": [
         "tests/installers/zypper/test_zypper_installer.py"
