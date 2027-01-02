@@ -35,9 +35,9 @@
     },
     "alpine": {
       "product": "alpine",
-      "cycle": "3.25",
+      "cycle": "3.23",
       "lts_only": false,
-      "image": "alpine:3.25",
+      "image": "alpine:3.23",
       "image_template": "alpine:{cycle}",
       "sync_files": [
         ".github/workflows/release-binaries.yaml"
